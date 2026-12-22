@@ -2,7 +2,7 @@
 
 SocialPulse is a social networking web app built with React and Vite, with Spring Boot for application serving and Firebase for authentication and realtime data.
 
-Firebase Authentication manages accounts, while Cloud Firestore stores shared social data and delivers realtime updates. The project uses text posts and does not enable Firebase Storage.
+Firebase Authentication manages accounts, while Cloud Firestore stores social data and delivers realtime updates. Cloudinary Free stores profile photos, post media, stories, and short videos; Firebase Storage is not used. Cloudinary's Free plan is $0 with no card required, within its monthly usage allowance.
 
 ## Technology stack
 
@@ -19,12 +19,15 @@ Firebase Authentication manages accounts, while Cloud Firestore stores shared so
 - Maven (or use the included Maven wrapper)
 - Node.js 18+ and npm
 - A Firebase project with Authentication and Cloud Firestore enabled
+- A Cloudinary Free account for photo, GIF, story, and video uploads
 
 ## Quick start
 
-### 1. Configure Firebase
+### 1. Configure Firebase and Cloudinary
 
-Create a Firebase web app and enable Email/Password authentication and Cloud Firestore. Copy the frontend environment template:
+Create a Firebase web app and enable Email/Password authentication and Cloud Firestore. Create a Cloudinary Free account, copy the dashboard's **Cloud name**, then open **Settings → Upload → Upload presets** and create `socialpulse_unsigned` with **Signing mode: Unsigned** and **Allowed formats** `jpg,png,webp,gif,mp4,webm`.
+
+Edit the existing `.env.local` so you keep the Firebase values that are already there. If it doesn't exist yet, create it from the template:
 
 ```powershell
 cd C:\Users\Public\SocialPulse\frontend
@@ -38,7 +41,11 @@ VITE_FIREBASE_API_KEY=your_api_key
 VITE_FIREBASE_AUTH_DOMAIN=your-project-id.firebaseapp.com
 VITE_FIREBASE_PROJECT_ID=your-project-id
 VITE_FIREBASE_APP_ID=your_app_id
+VITE_CLOUDINARY_CLOUD_NAME=your_cloud_name
+VITE_CLOUDINARY_UPLOAD_PRESET=socialpulse_unsigned
 ```
+
+Do not add a Cloudinary API secret or Firebase service-account key to the React app. The unsigned preset name is public; Cloudinary media URLs are also public. The app checks types and file sizes in the browser, but those client checks can be bypassed. This is suitable for a small free project; use server-signed uploads for stronger enforcement on a public production site.
 
 ### 2. Run the frontend
 
@@ -101,6 +108,7 @@ The rules file is the database setup. There is no SQL script to run.
 - Firebase email/password registration, login, logout, email verification, and password reset
 - Cloud profiles, member search, friend requests, and accepted-friend messaging
 - Text posts, comments, reactions on posts and comments, and saved posts
+- Cloudinary uploads for profile photos, GIF/photo posts, 24-hour stories, and Reels videos
 - Realtime Firestore updates for posts, social actions, and messages
 - Browser-to-browser WebRTC voice/video calls with Firestore signaling
 - Bounded feed, comment, and recent-message reads with pagination
