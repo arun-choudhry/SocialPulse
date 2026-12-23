@@ -23,6 +23,19 @@ Firebase Authentication manages accounts, while Cloud Firestore stores social da
 
 ## Quick start
 
+## Public website and deployment
+
+Use [https://socialpulse-hub.web.app](https://socialpulse-hub.web.app) as the public SocialPulse address. The old `socialpulse-c819b.web.app` address redirects to it. Deploy the app with `firebase deploy --only hosting:socialpulse-hub`; the default Hosting site serves the redirect page.
+
+Firebase does not allow deleting or replacing a project's original default Hosting site. Its root URL redirects to the public site. Keep `socialpulse-c819b.firebaseapp.com` in the Firebase Authentication `authDomain` setting; Firebase's reserved `/__/auth/...` endpoints continue to handle sign-in requests there.
+
+To deploy an updated app:
+
+```powershell
+cd C:\Users\Public\SocialPulse
+firebase deploy --only hosting:socialpulse-hub
+```
+
 ### 1. Configure Firebase and Cloudinary
 
 Create a Firebase web app and enable Email/Password authentication and Cloud Firestore. Create a Cloudinary Free account, copy the dashboard's **Cloud name**, then open **Settings → Upload → Upload presets** and create `socialpulse_unsigned` with **Signing mode: Unsigned** and **Allowed formats** `jpg,png,webp,gif,mp4,webm`.

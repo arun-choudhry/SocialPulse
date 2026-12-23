@@ -1,0 +1,17 @@
+{
+  "projects": {
+    "default": "socialpulse-c819b"
+  },
+  "targets": {
+    "socialpulse-c819b": {
+      "hosting": {
+        "default": [
+          "socialpulse-c819b"
+        ],
+        "socialpulse-hub": [
+          "socialpulse-hub"
+        ]
+      }
+    }
+  }
+}

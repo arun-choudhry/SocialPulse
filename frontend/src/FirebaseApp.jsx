@@ -43,6 +43,7 @@ const friendlyError = (error) => {
     'auth/invalid-email': 'Enter a valid email address.',
     'auth/weak-password': 'Choose a password with at least 10 characters, including upper and lowercase letters, a number, and a symbol.',
     'auth/too-many-requests': 'Too many attempts. Wait a little and try again.',
+    'auth/quota-exceeded': 'Firebase has temporarily limited this action. Please wait before trying again.',
     'permission-denied': 'Firebase blocked this action. Check that the Security Rules were published.',
     'failed-precondition': 'Firestore needs an index for this query. Open the link in the browser error and create it.',
   }
@@ -226,40 +227,44 @@ function FirebaseSocialApp({ user }) {
 
   const ensureProfile = useCallback(async () => {
     const profileRef = doc(db, 'profiles', user.uid)
-    const existing = await getDoc(profileRef)
-    if (existing.exists()) {
-      const data = existing.data()
-      const migratedName = normalizeDisplayName(data.displayName || user.displayName || user.email?.split('@')[0] || 'Member').slice(0, 80) || 'Member'
-      const usernameSeed = String(data.username || user.email?.split('@')[0] || 'member').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 21)
-      const migratedUsername = usernameSeed.length >= 3 ? usernameSeed : `member_${user.uid.slice(0, 7)}`
-      const migrated = {
-        uid: data.uid || user.uid,
-        displayName: migratedName,
-        displayNameKey: migratedName.toLowerCase(),
-        username: migratedUsername,
-        usernameKey: migratedUsername.toLowerCase(),
-        bio: data.bio || '',
-        headline: data.headline || '', location: data.location || '', website: data.website || '',
-        statusText: data.statusText || '',
-        createdAt: data.createdAt || serverTimestamp(),
+    const readOrCreateProfile = async () => {
+      const existing = await getDoc(profileRef)
+      if (existing.exists()) {
+        const data = existing.data()
+        const migratedName = normalizeDisplayName(data.displayName || user.displayName || user.email?.split('@')[0] || 'Member').slice(0, 80) || 'Member'
+        const usernameSeed = String(data.username || user.email?.split('@')[0] || 'member').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 21)
+        const migratedUsername = usernameSeed.length >= 3 ? usernameSeed : `member_${user.uid.slice(0, 7)}`
+        const migrated = {
+          uid: data.uid || user.uid,
+          displayName: migratedName,
+          displayNameKey: migratedName.toLowerCase(),
+          username: migratedUsername,
+          usernameKey: migratedUsername.toLowerCase(),
+          bio: data.bio || '',
+          headline: data.headline || '', location: data.location || '', website: data.website || '',
+          statusText: data.statusText || '',
+          createdAt: data.createdAt || serverTimestamp(),
+        }
+        const avatarIsSafe = typeof data.avatarUrl === 'string' && data.avatarUrl.length <= 500 && (!data.avatarUrl || data.avatarUrl.startsWith('https://'))
+        const removeUnsafeAvatar = Object.hasOwn(data, 'avatarUrl') && !avatarIsSafe
+        const needsUpdate = Object.entries(migrated).some(([key, value]) => data[key] !== value) || Object.hasOwn(data, 'email') || removeUnsafeAvatar
+        if (Object.hasOwn(data, 'email')) migrated.email = deleteField()
+        if (removeUnsafeAvatar) migrated.avatarUrl = deleteField()
+        if (needsUpdate) await updateDoc(profileRef, migrated)
+        const cleanedData = { ...data, ...migrated }
+        delete cleanedData.email
+        if (removeUnsafeAvatar) delete cleanedData.avatarUrl
+        return shapeProfile(existing.id, cleanedData)
       }
-      const avatarIsSafe = typeof data.avatarUrl === 'string' && data.avatarUrl.length <= 500 && (!data.avatarUrl || data.avatarUrl.startsWith('https://'))
-      const removeUnsafeAvatar = Object.hasOwn(data, 'avatarUrl') && !avatarIsSafe
-      const needsUpdate = Object.entries(migrated).some(([key, value]) => data[key] !== value) || Object.hasOwn(data, 'email') || removeUnsafeAvatar
-      if (Object.hasOwn(data, 'email')) migrated.email = deleteField()
-      if (removeUnsafeAvatar) migrated.avatarUrl = deleteField()
-      if (needsUpdate) await updateDoc(profileRef, migrated)
-      const cleanedData = { ...data, ...migrated }
-      delete cleanedData.email
-      if (removeUnsafeAvatar) delete cleanedData.avatarUrl
-      return shapeProfile(existing.id, cleanedData)
+      const rawName = user.displayName || user.email?.split('@')[0] || 'Member'
+      const safeName = normalizeDisplayName(rawName).slice(0, 80) || 'Member'
+      const username = `${(user.email?.split('@')[0] || 'member').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'member'}_${user.uid.slice(0, 7)}`
+      const created = { uid: user.uid, displayName: safeName, displayNameKey: safeName.toLowerCase(), username, usernameKey: username.toLowerCase(), bio: '', headline: '', location: '', website: '', statusText: '', createdAt: serverTimestamp() }
+      await setDoc(profileRef, created)
+      return shapeProfile(user.uid, created)
     }
-    const rawName = user.displayName || user.email?.split('@')[0] || 'Member'
-    const safeName = normalizeDisplayName(rawName).slice(0, 80) || 'Member'
-    const username = `${(user.email?.split('@')[0] || 'member').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'member'}_${user.uid.slice(0, 7)}`
-    const created = { uid: user.uid, displayName: safeName, displayNameKey: safeName.toLowerCase(), username, usernameKey: username.toLowerCase(), bio: '', headline: '', location: '', website: '', statusText: '', createdAt: serverTimestamp() }
-    await setDoc(profileRef, created)
-    return shapeProfile(user.uid, created)
+
+    return readOrCreateProfile()
   }, [user.uid, user.displayName, user.email])
 
   const hydratePosts = useCallback(async (postsRaw, profileRows, myProfile) => {
@@ -350,7 +355,7 @@ function FirebaseSocialApp({ user }) {
       setConversations(mappedConversations)
       setSavedIds(savedSnapshot.docs.map((snapshot) => snapshot.id))
     } catch (error) {
-      if (error?.code === 'permission-denied' && error.socialPulseOperation) flash(`Firestore denied access to ${error.socialPulseOperation}.`)
+      if (error?.code === 'permission-denied' && error.socialPulseOperation) flash(`We couldn't load ${error.socialPulseOperation}. Please sign out and sign in again.`)
       else flash(friendlyError(error))
     }
     finally { if (showLoading) setLoadingData(false) }
