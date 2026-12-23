@@ -11,3 +11,5 @@ public class MyController {
 		return "forward:/index.html";
 	}
 }
+
+
