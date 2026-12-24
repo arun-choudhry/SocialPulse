@@ -113,7 +113,13 @@ public class DocumentStore {
         Document existing = getWithoutReadCheck(safePath);
         if (existing == null) return;
         if (!policy.canWrite(user, safePath, existing.data(), existing.data(), true)) throw forbidden();
-        turso.query("DELETE FROM social_documents WHERE path = ?", safePath);
+        String[] segments = safePath.split("/");
+        if (segments.length == 2 && "posts".equals(segments[0])) {
+            turso.query("DELETE FROM social_documents WHERE path = ? OR (substr(path, 1, length(?)) = ? AND substr(path, length(?) + 1, 1) = '/')",
+                    safePath, safePath, safePath, safePath);
+        } else {
+            turso.query("DELETE FROM social_documents WHERE path = ?", safePath);
+        }
     }
 
     public long count(String collectionPath, AuthService.User user) {

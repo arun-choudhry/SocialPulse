@@ -39,7 +39,7 @@ public class CloudinaryStorageService {
         }
 
         String folderType = clean(folderInput).toLowerCase(Locale.ROOT);
-        if (!Set.of("avatars", "posts", "stories").contains(folderType)) {
+        if (!Set.of("avatars", "posts", "stories", "messages").contains(folderType)) {
             throw new StorageException(400, "That upload type is not supported.");
         }
         String contentType = clean(contentTypeInput).toLowerCase(Locale.ROOT);
@@ -49,9 +49,12 @@ public class CloudinaryStorageService {
         if ("avatars".equals(folderType) && !IMAGE_TYPES.contains(contentType)) {
             throw new StorageException(415, "Profile photos must be an image.");
         }
-        long maxBytes = "avatars".equals(folderType) ? 8L * 1024 * 1024 : 60L * 1024 * 1024;
+        if ("messages".equals(folderType) && !IMAGE_TYPES.contains(contentType)) {
+            throw new StorageException(415, "Chat attachments must be an image.");
+        }
+        long maxBytes = Set.of("avatars", "messages").contains(folderType) ? 8L * 1024 * 1024 : 60L * 1024 * 1024;
         if (sizeBytes == null || sizeBytes < 1 || sizeBytes > maxBytes) {
-            throw new StorageException(413, "This file is too large. Profile photos can be up to 8 MB; posts and stories can be up to 60 MB.");
+            throw new StorageException(413, "This file is too large. Profile photos and chat photos can be up to 8 MB; posts and stories can be up to 60 MB.");
         }
 
         String folder = "socialpulse/" + folderType + "/" + user.uid();

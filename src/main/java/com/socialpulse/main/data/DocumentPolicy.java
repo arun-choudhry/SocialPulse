@@ -27,6 +27,7 @@ public class DocumentPolicy {
         if (part.length == 3 && "posts".equals(part[0]) && List.of("comments", "reactions").contains(part[2])) return true;
         if (part.length == 5 && "posts".equals(part[0]) && "comments".equals(part[2]) && "reactions".equals(part[4])) return true;
         if (part.length == 3 && "conversations".equals(part[0]) && List.of("messages", "signals").contains(part[2])) return isConversationMember(user.uid(), part[1]);
+        if (part.length == 5 && "conversations".equals(part[0]) && "messages".equals(part[2]) && "views".equals(part[4])) return isConversationMember(user.uid(), part[1]);
         return false;
     }
 
@@ -69,6 +70,9 @@ public class DocumentPolicy {
         if (part.length == 4 && "conversations".equals(part[0]) && "messages".equals(part[2])) {
             if (!isConversationMember(uid, part[1])) return false;
             return deleting ? owns(oldData, "senderId", uid) : owns(newData, "senderId", uid) && (oldData == null || owns(oldData, "senderId", uid));
+        }
+        if (part.length == 6 && "conversations".equals(part[0]) && "messages".equals(part[2]) && "views".equals(part[4])) {
+            return !deleting && oldData == null && isConversationMember(uid, part[1]) && uid.equals(part[5]) && owns(newData, "viewerId", uid);
         }
         if (part.length == 4 && "conversations".equals(part[0]) && "signals".equals(part[2])) {
             if (!isConversationMember(uid, part[1])) return false;
