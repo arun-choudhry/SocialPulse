@@ -1,138 +1,75 @@
 # SocialPulse
 
-SocialPulse is a social networking web app built with React and Vite, with Spring Boot for application serving and Firebase for authentication and realtime data.
+SocialPulse is a React single-page social app served by Spring Boot. The app uses its Spring Boot API for accounts, Turso for account and social data, and Cloudinary Free for profile photos, post media, GIFs, stories, and short videos. Cloudinary uploads are signed by the API, so the API secret stays on the server. Firebase Authentication and Firestore are not used for new app data; the existing Firebase project and its data remain untouched as a backup. Everyone registers again in the new system.
 
-Firebase Authentication manages accounts, while Cloud Firestore stores social data and delivers realtime updates. Cloudinary Free stores profile photos, post media, stories, and short videos; Firebase Storage is not used. Cloudinary's Free plan is $0 with no card required, within its monthly usage allowance.
+## Requirements
 
-## Technology stack
+- Java 17 or newer
+- Node.js and npm
+- A Turso database and auth token
+- A Cloudinary account with its cloud name, API key, and API secret
 
-- React + Vite
-- Spring Boot 3.3.4
-- Java 17
-- Firebase Authentication
-- Cloud Firestore
-- WebRTC voice/video calls
+Cloudinary Free has a shared monthly credit allowance for storage, delivery, and transformations. It is free to use but has limits; this is not unlimited storage. Keep an eye on usage in the Cloudinary dashboard.
 
-## Prerequisites
+## Configure the server
 
-- Java 17+
-- Maven (or use the included Maven wrapper)
-- Node.js 18+ and npm
-- A Firebase project with Authentication and Cloud Firestore enabled
-- A Cloudinary Free account for photo, GIF, story, and video uploads
+Set these as environment variables on the Spring Boot API host. Never put `TURSO_AUTH_TOKEN` or `CLOUDINARY_API_SECRET` in the React frontend or send them in chat.
 
-## Quick start
+| Variable | Value |
+| --- | --- |
+| `TURSO_DATABASE_URL` | Turso `libsql://...` database URL |
+| `TURSO_AUTH_TOKEN` | Turso database token |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
+| `CLOUDINARY_API_KEY` | Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| `SOCIALPULSE_ALLOWED_ORIGINS` | Comma-separated frontend origins; include localhost for development |
 
-## Public website and deployment
+You can use `.env.server.example` as a reference. The API creates its tables in Turso when it starts; no manual schema paste is needed.
 
-Use [https://socialpulse-hub.web.app](https://socialpulse-hub.web.app) as the public SocialPulse address. The old `socialpulse-c819b.web.app` address redirects to it. Deploy the app with `firebase deploy --only hosting:socialpulse-hub`; the default Hosting site serves the redirect page.
+For Render, add the values in **Dashboard → your `socialpulse-api` service → Environment**. The `render.yaml` file lists the required variables. Get the Cloudinary values from the Cloudinary dashboard's API credentials section. The API secret belongs only in Render's environment settings.
 
-Firebase does not allow deleting or replacing a project's original default Hosting site. Its root URL redirects to the public site. Keep `socialpulse-c819b.firebaseapp.com` in the Firebase Authentication `authDomain` setting; Firebase's reserved `/__/auth/...` endpoints continue to handle sign-in requests there.
+## Run locally
 
-To deploy an updated app:
+1. Set the server environment variables from the table above, then start Spring Boot:
+
+   ```powershell
+   cd C:\Users\Public\SocialPulse
+   .\mvnw.cmd spring-boot:run
+   ```
+
+2. In a second terminal, create `frontend/.env.local` with the local API address:
+
+   ```dotenv
+   VITE_API_BASE_URL=http://localhost:8080
+   ```
+
+3. Run React:
+
+   ```powershell
+   cd C:\Users\Public\SocialPulse\frontend
+   npm ci
+   npm run dev
+   ```
+
+4. Open `http://localhost:5173`.
+
+## Deploy
+
+Deploy the Spring Boot API with the Turso and Cloudinary environment variables above. Set `SOCIALPULSE_ALLOWED_ORIGINS` to `https://socialpulse-hub.web.app`. Set the public API HTTPS URL in `frontend/.env.local` as `VITE_API_BASE_URL`, build React, and deploy Firebase Hosting:
 
 ```powershell
-cd C:\Users\Public\SocialPulse
+cd C:\Users\Public\SocialPulse\frontend
+npm ci
+npm run build
+cd ..
 firebase deploy --only hosting:socialpulse-hub
 ```
 
-### 1. Configure Firebase and Cloudinary
+The deployed frontend needs the public API URL. Media uploads also need the Cloudinary values configured on the Spring Boot server.
 
-Create a Firebase web app and enable Email/Password authentication and Cloud Firestore. Create a Cloudinary Free account, copy the dashboard's **Cloud name**, then open **Settings → Upload → Upload presets** and create `socialpulse_unsigned` with **Signing mode: Unsigned** and **Allowed formats** `jpg,png,webp,gif,mp4,webm`.
+## Current account notes
 
-Edit the existing `.env.local` so you keep the Firebase values that are already there. If it doesn't exist yet, create it from the template:
-
-```powershell
-cd C:\Users\Public\SocialPulse\frontend
-Copy-Item .env.example .env.local
-```
-
-Set the Firebase web-app values in `frontend/.env.local`:
-
-```dotenv
-VITE_FIREBASE_API_KEY=your_api_key
-VITE_FIREBASE_AUTH_DOMAIN=your-project-id.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=your-project-id
-VITE_FIREBASE_APP_ID=your_app_id
-VITE_CLOUDINARY_CLOUD_NAME=your_cloud_name
-VITE_CLOUDINARY_UPLOAD_PRESET=socialpulse_unsigned
-```
-
-Do not add a Cloudinary API secret or Firebase service-account key to the React app. The unsigned preset name is public; Cloudinary media URLs are also public. The app checks types and file sizes in the browser, but those client checks can be bypassed. This is suitable for a small free project; use server-signed uploads for stronger enforcement on a public production site.
-
-### 2. Run the frontend
-
-```powershell
-cd C:\Users\Public\SocialPulse\frontend
-npm install
-npm run dev
-```
-
-Open `http://localhost:5173`.
-
-### 3. Run through Spring Boot
-
-Build the frontend so it can be served by Spring Boot:
-
-```powershell
-cd C:\Users\Public\SocialPulse\frontend
-npm run build
-cd ..
-.\mvnw.cmd spring-boot:run
-```
-
-Open `http://localhost:8080`. No local SQL database is required.
-
-## Project structure
-
-```text
-SocialPulse/
-├── frontend/                 # React/Vite application
-│   ├── src/
-│   │   ├── lib/firebase.js   # Firebase initialization
-│   │   └── FirebaseApp.jsx   # Main application
-│   └── .env.example
-├── src/main/java/            # Spring Boot application
-├── src/main/resources/       # Backend configuration and static assets
-├── firestore.rules           # Firestore authorization rules
-└── pom.xml                   # Maven configuration
-```
-
-## Firebase setup
-
-### Create the Firebase project and web app
-
-1. Open the [Firebase Console](https://console.firebase.google.com/) and create a project.
-2. Give the project a name such as `SocialPulse`. Analytics is optional.
-3. On the project overview page, choose **Web**, enter `SocialPulse Web`, and register the app.
-4. Keep the Firebase web configuration shown on screen.
-
-### Enable login and the cloud database
-
-1. Open **Authentication → Get started → Sign-in method** and enable **Email/Password**.
-2. Open **Build → Firestore Database → Create database**, choose **Production mode**, select a location, and create it.
-3. In **Firestore Database → Rules**, replace the editor contents with [`firestore.rules`](firestore.rules) and publish.
-4. In **Authentication → Settings → Authorized domains**, ensure `localhost` is listed.
-
-The rules file is the database setup. There is no SQL script to run.
-
-## Included features
-
-- Firebase email/password registration, login, logout, email verification, and password reset
-- Cloud profiles, member search, friend requests, and accepted-friend messaging
-- Text posts, comments, reactions on posts and comments, and saved posts
-- Cloudinary uploads for profile photos, GIF/photo posts, 24-hour stories, and Reels videos
-- Realtime Firestore updates for posts, social actions, and messages
-- Browser-to-browser WebRTC voice/video calls with Firestore signaling
-- Bounded feed, comment, and recent-message reads with pagination
-- Rich profile fields, searchable username/name keys, and JSON profile/post/saved-post export
-- Client and Firestore validation for lengths, ownership, friendship, and conversation access
-
-The Firestore rules intentionally allow signed-in members to read profile data so people can find one another. Calls require camera and microphone permission and a secure browser origin (`localhost` is allowed). Some networks require a TURN relay.
-
-## Production notes
-
-- Publish [`firestore.rules`](firestore.rules) in the Firebase console.
-- Configure authorized Firebase domains for every deployed frontend origin.
-- Configure a TURN relay if users may connect from networks that restrict peer-to-peer traffic.
-- Keep deployment-specific Firebase configuration in environment variables or your deployment platform's configuration.
+- Existing Firebase passwords cannot be transferred. Users need to register again; the previous Firebase project remains available as a backup.
+- Password reset email is not enabled until an email sender is configured for the Spring API.
+- Uploaded media is publicly viewable so profile photos and shared posts can display. Do not upload private information.
+- Live social updates use short polling from React; WebRTC calls need camera/microphone permissions and some networks may need a TURN relay.
