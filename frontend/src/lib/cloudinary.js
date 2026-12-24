@@ -5,9 +5,9 @@ const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gi
 export async function uploadCloudinaryFile(file, folder) {
   if (!(file instanceof File)) throw new Error('Choose a file to upload.')
   if (!allowedTypes.has(file.type)) throw new Error('Choose a JPEG, PNG, WebP, GIF, MP4, or WebM file.')
-  const maxBytes = folder === 'avatars' ? 8 * 1024 * 1024 : 60 * 1024 * 1024
+  const maxBytes = ['avatars', 'messages'].includes(folder) ? 8 * 1024 * 1024 : 60 * 1024 * 1024
   if (file.size < 1 || file.size > maxBytes) {
-    throw new Error(folder === 'avatars' ? 'Profile photos can be up to 8 MB.' : 'Photos, GIFs, and videos can be up to 60 MB.')
+    throw new Error(folder === 'avatars' ? 'Profile photos can be up to 8 MB.' : folder === 'messages' ? 'Chat photos can be up to 8 MB.' : 'Photos, GIFs, and videos can be up to 60 MB.')
   }
 
   const grant = await apiRequest('/api/media/upload-signature', {

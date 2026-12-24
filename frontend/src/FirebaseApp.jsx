@@ -3,11 +3,12 @@ import {
   Activity, ArrowDown, ArrowRight, Bell, Bookmark, Check, ChevronDown, ChevronRight,
   Camera, CircleHelp, Film, Home, Image, Info, LockKeyhole, LogOut, MessageCircle, Mic, MicOff,
   MoreHorizontal, Phone, PhoneOff, Plus, Search, Send, Settings, ShieldCheck,
-  Smile, Sparkles, ThumbsUp, UserPlus, Users, Video, VideoOff, X,
+  Smile, Sparkles, ThumbsUp, UserPlus, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import { auth, apiConfigured, createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, updateProfile } from './lib/auth'
 import { db, addDoc, collection, deleteDoc, deleteField, doc, getDoc, getDocs, limit, onSnapshot, Timestamp, endAt, getCountFromServer, orderBy, query, serverTimestamp, setDoc, startAfter, startAt, updateDoc, where } from './lib/documentDb'
 import { uploadCloudinaryFile } from './lib/cloudinary'
+import { apiRequest } from './lib/api'
 
 const FEED_PAGE_SIZE = 20
 const COMMENT_PAGE_SIZE = 15
@@ -72,6 +73,16 @@ const safeHttpsMediaUrl = (value) => {
     const parsed = new URL(String(value || '').trim())
     return parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password && parsed.href.length <= 2048 ? parsed.href : null
   } catch { return null }
+}
+function useObjectUrl(file) {
+  const [url, setUrl] = useState('')
+  useEffect(() => {
+    if (!file) { setUrl(''); return undefined }
+    const nextUrl = URL.createObjectURL(file)
+    setUrl(nextUrl)
+    return () => URL.revokeObjectURL(nextUrl)
+  }, [file])
+  return url
 }
 const videoDurationOf = (file) => new Promise((resolve) => {
   const video = document.createElement('video')
@@ -151,10 +162,12 @@ function FirebaseAuthScreen() {
 
 function FirebaseSocialApp({ user }) {
   const [page, setPage] = useState('Feed')
+  const [isAdmin, setIsAdmin] = useState(false)
   const [profile, setProfile] = useState(null)
   const [profiles, setProfiles] = useState([])
   const [searchMatches, setSearchMatches] = useState([])
   const [posts, setPosts] = useState([])
+  const [myPosts, setMyPosts] = useState([])
   const [reels, setReels] = useState([])
   const [stories, setStories] = useState([])
   const [feedHasMore, setFeedHasMore] = useState(false)
@@ -165,6 +178,8 @@ function FirebaseSocialApp({ user }) {
   const [savedIds, setSavedIds] = useState([])
   const [activeConversation, setActiveConversation] = useState(null)
   const [messages, setMessages] = useState([])
+  const [viewOncePhoto, setViewOncePhoto] = useState(null)
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('')
   const [messagesHasMore, setMessagesHasMore] = useState(false)
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
   const [composer, setComposer] = useState('')
@@ -187,6 +202,7 @@ function FirebaseSocialApp({ user }) {
   const [profileWebsite, setProfileWebsite] = useState('')
   const [profileStatus, setProfileStatus] = useState('')
   const [profilePhotoBusy, setProfilePhotoBusy] = useState(false)
+  const [profilePhotoFile, setProfilePhotoFile] = useState(null)
   const [suggestionOffset, setSuggestionOffset] = useState(0)
   const [callVersion, setCallVersion] = useState(0)
   const feedCursorRef = useRef(null)
@@ -210,6 +226,12 @@ function FirebaseSocialApp({ user }) {
 
   const flash = useCallback((message) => setToast(message), [])
   useEffect(() => { if (!toast) return undefined; const timer = setTimeout(() => setToast(''), 3200); return () => clearTimeout(timer) }, [toast])
+  useEffect(() => { if (!viewOncePhoto) return undefined; const timer = setTimeout(() => setViewOncePhoto(null), 15000); return () => clearTimeout(timer) }, [viewOncePhoto])
+  useEffect(() => {
+    let active = true
+    apiRequest('/api/admin/access').then((result) => { if (active) setIsAdmin(Boolean(result.allowed)) }).catch(() => { if (active) setIsAdmin(false) })
+    return () => { active = false }
+  }, [user.uid])
 
   const uploadUserFile = (file, folder) => uploadCloudinaryFile(file, folder)
 
@@ -285,9 +307,10 @@ function FirebaseSocialApp({ user }) {
   const loadData = useCallback(async (showLoading = true) => {
     if (showLoading) setLoadingData(true)
     try {
-      const [myProfile, postSnapshot, sentSnapshot, receivedSnapshot, conversationSnapshot, savedSnapshot, peopleSnapshot, storySnapshot, reelSnapshot] = await Promise.all([
+      const [myProfile, postSnapshot, ownPostSnapshot, sentSnapshot, receivedSnapshot, conversationSnapshot, savedSnapshot, peopleSnapshot, storySnapshot, reelSnapshot] = await Promise.all([
         firestoreRead('your profile', ensureProfile),
         firestoreRead('feed posts', () => getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(FEED_PAGE_SIZE)))),
+        firestoreRead('your posts', () => getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), orderBy('createdAt', 'desc'), limit(100)))),
         firestoreRead('sent friend requests', () => getDocs(query(collection(db, 'friendRequests'), where('requesterId', '==', user.uid), limit(200)))),
         firestoreRead('received friend requests', () => getDocs(query(collection(db, 'friendRequests'), where('addresseeId', '==', user.uid), limit(200)))),
         firestoreRead('conversations', () => getDocs(query(collection(db, 'conversations'), where('userIds', 'array-contains', user.uid), limit(100)))),
@@ -300,6 +323,7 @@ function FirebaseSocialApp({ user }) {
       const profileRows = new Map(peopleSnapshot.docs.map((snapshot) => [snapshot.id, shapeProfile(snapshot.id, snapshot.data())]))
       profileRows.set(myProfile.id, myProfile)
       const postsRaw = postSnapshot.docs.map((snapshot) => ({ id: snapshot.id, ...snapshot.data() }))
+      const ownPostsRaw = ownPostSnapshot.docs.map((snapshot) => ({ id: snapshot.id, ...snapshot.data(), author: myProfile }))
       const conversationsRaw = conversationSnapshot.docs.map((snapshot) => ({ id: snapshot.id, ...snapshot.data() }))
       const linkedPersonIds = [...new Set([
         ...allRequests.flatMap((row) => [row.requesterId, row.addresseeId]),
@@ -321,6 +345,7 @@ function FirebaseSocialApp({ user }) {
       setProfileWebsite(myProfile.website || '')
       setProfileStatus(myProfile.statusText || '')
       setProfiles([...profileRows.values()])
+      setMyPosts(ownPostsRaw)
       setReels(shapedReels.sort((a, b) => (timestampDate(b.createdAt)?.getTime() || 0) - (timestampDate(a.createdAt)?.getTime() || 0)))
       setStories((storySnapshot?.docs || []).map((snapshot) => ({ id: snapshot.id, ...snapshot.data(), author: profileRows.get(snapshot.data().userId) || null })))
       if (showLoading) {
@@ -639,6 +664,31 @@ function FirebaseSocialApp({ user }) {
     finally { setBusy(false) }
   }
 
+  const editPost = async (postId, bodyInput) => {
+    const body = String(bodyInput || '').trim()
+    if (body.length > 5000) { flash('Posts can be up to 5,000 characters.'); return false }
+    if (!body && !myPosts.find((post) => post.id === postId)?.mediaUrl) { flash('A post needs text or a photo/video.'); return false }
+    try {
+      await updateDoc(doc(db, 'posts', postId), { body, editedAt: serverTimestamp() })
+      const applyEdit = (rows) => rows.map((post) => post.id === postId ? { ...post, body, editedAt: new Date() } : post)
+      setPosts(applyEdit); setReels(applyEdit)
+      setMyPosts(applyEdit)
+      flash('Post updated.')
+      return true
+    } catch (error) { flash(friendlyError(error)); return false }
+  }
+  const deletePost = async (postId) => {
+    if (!window.confirm('Delete this post for everyone?')) return
+    try {
+      await deleteDoc(doc(db, 'posts', postId))
+      setPosts((rows) => rows.filter((post) => post.id !== postId))
+      setReels((rows) => rows.filter((post) => post.id !== postId))
+      setMyPosts((rows) => rows.filter((post) => post.id !== postId))
+      setSavedIds((rows) => rows.filter((id) => id !== postId))
+      flash('Post deleted.')
+    } catch (error) { flash(friendlyError(error)) }
+  }
+
   const createStory = async (file, caption) => {
     try {
       if (!file) return false
@@ -659,13 +709,19 @@ function FirebaseSocialApp({ user }) {
     } catch (error) { flash(friendlyError(error)); return false }
   }
 
-  const uploadProfilePhoto = async (file) => {
+  const chooseProfilePhoto = (file) => {
     if (!file) return
-    if (!file.type.startsWith('image/')) { flash('Choose an image for your profile photo.'); return }
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) { flash('Choose a JPEG, PNG, WebP, or GIF profile photo.'); return }
+    if (file.size > 8 * 1024 * 1024) { flash('Profile photos can be up to 8 MB.'); return }
+    setProfilePhotoFile(file)
+  }
+  const uploadProfilePhoto = async () => {
+    if (!profilePhotoFile) return
     setProfilePhotoBusy(true)
     try {
-      const avatarUrl = await uploadUserFile(file, 'avatars')
+      const avatarUrl = await uploadUserFile(profilePhotoFile, 'avatars')
       await updateDoc(doc(db, 'profiles', user.uid), { avatarUrl })
+      setProfilePhotoFile(null)
       await loadData(false)
       flash('Profile photo updated.')
     } catch (error) { flash(friendlyError(error)) }
@@ -720,15 +776,41 @@ function FirebaseSocialApp({ user }) {
     setConversations((current) => [conversation, ...current.filter((row) => row.id !== conversation.id)])
     setActiveConversation(conversation); setPage('Messages'); await loadMessages(conversation.id)
   }
-  const sendMessage = async (event) => {
+  const sendMessage = async (event, attachment = {}) => {
     event.preventDefault()
     const form = event.currentTarget
     const body = form.elements.message.value.trim()
-    if (!body || !activeConversation) return
-    if (body.length > 5000) { flash('Messages can be up to 5,000 characters.'); return }
+    const file = attachment.file || null
+    if ((!body && !file) || !activeConversation) return false
+    if (body.length > 5000) { flash('Messages can be up to 5,000 characters.'); return false }
+    if (file && (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type) || file.size > 8 * 1024 * 1024)) { flash('Choose a JPEG, PNG, WebP, or GIF photo up to 8 MB.'); return false }
     try {
-      await addDoc(collection(db, 'conversations', activeConversation.id, 'messages'), { senderId: user.uid, body, createdAt: serverTimestamp() })
+      const mediaUrl = file ? await uploadUserFile(file, 'messages') : ''
+      await addDoc(collection(db, 'conversations', activeConversation.id, 'messages'), {
+        senderId: user.uid, body, ...(mediaUrl ? { mediaUrl, mediaType: 'image', viewOnce: Boolean(attachment.viewOnce) } : {}), createdAt: serverTimestamp(),
+      })
       form.reset()
+      return true
+    } catch (error) { flash(friendlyError(error)); return false }
+  }
+  const deleteMessageForEveryone = async (message) => {
+    if (!activeConversation || message.senderId !== user.uid || message.deletedForEveryone) return
+    if (!window.confirm('Delete this message and its photo for everyone in this conversation?')) return
+    try {
+      await updateDoc(doc(db, 'conversations', activeConversation.id, 'messages', message.id), {
+        body: '', mediaUrl: null, mediaType: null, viewOnce: false, deletedForEveryone: true,
+      })
+      flash('Message deleted for everyone.')
+    } catch (error) { flash(friendlyError(error)) }
+  }
+  const openViewOncePhoto = async (message) => {
+    if (!activeConversation || !message.viewOnce || message.senderId === user.uid || message.deletedForEveryone) return
+    try {
+      const viewRef = doc(db, 'conversations', activeConversation.id, 'messages', message.id, 'views', user.uid)
+      const existingView = await getDoc(viewRef)
+      if (existingView.exists()) { flash('This view-once photo has already been opened.'); return }
+      await setDoc(viewRef, { viewerId: user.uid, openedAt: serverTimestamp() })
+      setViewOncePhoto({ url: message.mediaUrl, messageId: message.id })
     } catch (error) { flash(friendlyError(error)) }
   }
 
@@ -818,34 +900,38 @@ function FirebaseSocialApp({ user }) {
   const searchedPeople = search ? searchMatches.filter((person) => person.id !== user.uid).slice(0, 6) : []
   const menuItems = [
     { label: 'Feed', icon: Home }, { label: 'Reels', icon: Film }, { label: 'Friends', icon: Users, badge: inboundRequests.length || null },
-    { label: 'Messages', icon: MessageCircle }, { label: 'Calls', icon: Phone }, { label: 'Saved', icon: Bookmark },
+    { label: 'Messages', icon: MessageCircle }, { label: 'Calls', icon: Phone }, { label: 'Saved', icon: Bookmark }, { label: 'Profile', icon: UserRound },
+    ...(isAdmin ? [{ label: 'Admin', icon: ShieldCheck }] : []),
   ]
 
   return <div className="app-shell">
     <header className="topbar"><button className="brand brand-button" onClick={() => setPage('Feed')}><span className="brand-mark"><Activity size={20} strokeWidth={2.8} /></span><span>social<span>pulse</span><i>.</i></span></button><div className={`search-wrap${searchOpen ? ' search-active' : ''}`}><Search size={17} /><input value={search} onFocus={() => setSearchOpen(true)} onChange={(event) => setSearch(event.target.value)} onBlur={() => setTimeout(() => setSearchOpen(false), 180)} placeholder="Find people by name or username" />{search && <button className="icon-button clear-search" onClick={() => setSearch('')} aria-label="Clear search"><X size={14} /></button>}{searchOpen && search && <div className="search-results">{searchedPeople.length ? searchedPeople.map((person) => <button key={person.id} onMouseDown={() => setPage('Friends')}><Avatar profile={person} size="small" /><span><strong>{nameOf(person)}</strong><small>@{person.username}</small></span><UserPlus size={15} /></button>) : <p>No people found</p>}</div>}</div><div className="top-actions"><button className="top-action" onClick={() => { setPage('Feed'); document.getElementById('firebase-post-composer')?.focus() }}><Plus size={18} /><span>Create post</span></button><div className="notification-anchor"><button className={`icon-button notification-button${notificationsOpen ? ' selected' : ''}`} onClick={() => setNotificationsOpen((open) => !open)} aria-label="Friend requests"><Bell size={19} />{inboundRequests.length > 0 && <i />}</button>{notificationsOpen && <div className="notification-popover"><div><strong>Friend requests</strong><button onClick={() => setNotificationsOpen(false)}><X size={15} /></button></div>{inboundRequests.length ? inboundRequests.map((request) => <p key={request.id}><Avatar profile={profileForRequest(request)} size="tiny" /><span><b>{nameOf(profileForRequest(request))}</b> wants to connect.<small>{dateLabel(request.createdAt)}</small><button className="notice-accept" onClick={() => acceptFriend(request)}>Accept</button></span></p>) : <p className="notice-empty">You’re all caught up.</p>}</div>}</div><button className="profile-chip" onClick={() => { setProfileEditor(true); setPage('Profile') }}><Avatar profile={profile} size="small" /><span>{nameOf(profile)}</span><ChevronDown size={14} /></button></div></header>
     <div className="page-layout"><aside className="left-rail"><div className="rail-section-label">MENU</div><nav className="main-nav">{menuItems.map(({ label, icon: Icon, badge }) => <button key={label} className={page === label ? 'nav-item active' : 'nav-item'} onClick={() => { setPage(label); setNotificationsOpen(false) }}><Icon size={19} /><span>{label}</span>{badge && <b className="nav-badge nav-badge-purple">{badge}</b>}</button>)}</nav><div className="rail-divider" /><div className="rail-section-heading"><span>YOUR PEOPLE</span><button className="icon-button tiny" title="Find friends" onClick={() => setPage('Friends')}><Plus size={16} /></button></div>{friends.slice(0, 5).map((person) => <button key={person.id} className="circle-item friend-nav-item" onClick={() => openChat(person)}><Avatar profile={person} size="tiny" /><span>{nameOf(person)}</span></button>)}{!friends.length && <p className="rail-empty">Add friends to start a circle.</p>}<button className="new-circle" onClick={() => setPage('Friends')}><UserPlus size={15} /> Find more people</button><div className="rail-bottom"><button onClick={() => { setPage('Profile'); setProfileEditor(true) }}><Settings size={17} /> Account settings</button><button onClick={() => flash('Need help? Contact the SocialPulse administrator.')}><CircleHelp size={17} /> Help & support</button><button onClick={signOutNow}><LogOut size={17} /> Log out</button></div></aside>
       <main className="main-content">{loadingData ? <div className="cloud-loading"><span className="spinner" /><p>Loading your circle…</p></div> : <>
-        {page === 'Feed' && <FirebaseFeed posts={posts} profile={profile} stories={stories} userId={user.uid} savedIds={savedIds} composer={composer} setComposer={setComposer} mediaFile={postMediaFile} setMediaFile={setPostMediaFile} gifUrl={postGifUrl} setGifUrl={setPostGifUrl} busy={busy} onPublish={publishPost} onCreateStory={createStory} onSave={savePost} onReact={(post, kind) => toggleReaction(['posts', post.id], user.uid, post.mine, kind)} onCommentReact={(post, comment, kind) => toggleReaction(['posts', post.id, 'comments', comment.id], user.uid, comment.mine, kind)} commentDrafts={commentDrafts} setCommentDrafts={setCommentDrafts} expanded={expanded} setExpanded={setExpanded} onComment={addComment} onLoadComments={loadComments} onLoadOlderComments={(postId) => loadComments(postId, true)} commentLoading={commentLoading} hasMore={feedHasMore} loadingMore={loadingMorePosts} onLoadMore={loadMorePosts} onMessage={openChat} setPage={setPage} flash={flash} />}
+        {page === 'Feed' && <FirebaseFeed posts={posts} profile={profile} stories={stories} userId={user.uid} savedIds={savedIds} composer={composer} setComposer={setComposer} mediaFile={postMediaFile} setMediaFile={setPostMediaFile} gifUrl={postGifUrl} setGifUrl={setPostGifUrl} busy={busy} onPublish={publishPost} onCreateStory={createStory} onSave={savePost} onEditPost={editPost} onDeletePost={deletePost} onReact={(post, kind) => toggleReaction(['posts', post.id], user.uid, post.mine, kind)} onCommentReact={(post, comment, kind) => toggleReaction(['posts', post.id, 'comments', comment.id], user.uid, comment.mine, kind)} commentDrafts={commentDrafts} setCommentDrafts={setCommentDrafts} expanded={expanded} setExpanded={setExpanded} onComment={addComment} onLoadComments={loadComments} onLoadOlderComments={(postId) => loadComments(postId, true)} commentLoading={commentLoading} hasMore={feedHasMore} loadingMore={loadingMorePosts} onLoadMore={loadMorePosts} onMessage={openChat} setPage={setPage} flash={flash} />}
         {page === 'Reels' && <FirebaseReels reels={reels} onReact={(post) => toggleReaction(['posts', post.id], user.uid, post.mine, post.mine || 'Like')} />}
         {page === 'Friends' && <FirebaseFriends userId={user.uid} profiles={profiles} searchResults={searchMatches} accepted={acceptedFriends} incoming={inboundRequests} outgoing={outboundRequests} onRequest={requestFriend} onAccept={acceptFriend} onDecline={declineFriend} onMessage={openChat} search={search} setSearch={setSearch} />}
-        {page === 'Messages' && <FirebaseMessages conversations={conversations} active={activeConversation} setActive={(conversation) => { setActiveConversation(conversation); if (conversation) loadMessages(conversation.id) }} messages={messages} messagesHasMore={messagesHasMore} loadingOlder={loadingOlderMessages} onLoadOlder={loadOlderMessages} userId={user.uid} profileMap={profileMap} onSend={sendMessage} onCall={(person, mode) => startCall(person, mode)} />}
+        {page === 'Messages' && <FirebaseMessages conversations={conversations} active={activeConversation} setActive={(conversation) => { setActiveConversation(conversation); if (conversation) loadMessages(conversation.id) }} messages={messages} messagesHasMore={messagesHasMore} loadingOlder={loadingOlderMessages} onLoadOlder={loadOlderMessages} userId={user.uid} profileMap={profileMap} onSend={sendMessage} onDeleteForEveryone={deleteMessageForEveryone} onViewOnce={openViewOncePhoto} onPreviewImage={setImagePreviewUrl} onCall={(person, mode) => startCall(person, mode)} />}
         {page === 'Calls' && <FirebaseCalls friends={friends} onCall={startCall} />}
         {page === 'Saved' && <FirebaseSaved posts={posts.filter((post) => savedIds.includes(post.id))} onSave={savePost} />}
-        {page === 'Profile' && <FirebaseProfile profile={profile} user={user} editOpen={profileEditor} setEditOpen={setProfileEditor} name={profileName} setName={setProfileName} bio={profileBio} setBio={setProfileBio} headline={profileHeadline} setHeadline={setProfileHeadline} location={profileLocation} setLocation={setProfileLocation} website={profileWebsite} setWebsite={setProfileWebsite} status={profileStatus} setStatus={setProfileStatus} photoBusy={profilePhotoBusy} onPhotoSelected={uploadProfilePhoto} onSave={updateAccount} onExport={exportMyData} onLogout={signOutNow} />}
+        {page === 'Profile' && <FirebaseProfile profile={profile} user={user} profilePosts={myPosts} editOpen={profileEditor} setEditOpen={setProfileEditor} name={profileName} setName={setProfileName} bio={profileBio} setBio={setProfileBio} headline={profileHeadline} setHeadline={setProfileHeadline} location={profileLocation} setLocation={setProfileLocation} website={profileWebsite} setWebsite={setProfileWebsite} status={profileStatus} setStatus={setProfileStatus} photoBusy={profilePhotoBusy} photoFile={profilePhotoFile} onPhotoSelected={chooseProfilePhoto} onCancelPhoto={() => setProfilePhotoFile(null)} onSavePhoto={uploadProfilePhoto} onPreviewPhoto={setImagePreviewUrl} onSave={updateAccount} onExport={exportMyData} onLogout={signOutNow} />}
+        {page === 'Admin' && isAdmin && <FirebaseAdminDashboard />}
+        {page === 'Admin' && !isAdmin && <FirebaseEmpty icon={<ShieldCheck size={22} />} title="Admin access required" text="Your account is not configured for the admin dashboard." action="Back to feed" onAction={() => setPage('Feed')} />}
       </>}</main>
       <aside className="right-rail"><section className="side-section"><div className="section-title"><h3>People you may know</h3><button onClick={() => setPage('Friends')}>See all</button></div>{suggestedPeople.slice(suggestionOffset, suggestionOffset + 3).map((person) => <div className="suggested-person" key={person.id}><Avatar profile={person} /><div className="person-meta"><b>{nameOf(person)}</b><small>@{person.username}</small><span><Users size={12} /> SocialPulse member</span></div><button className="add-friend" title="Send friend request" onClick={() => requestFriend(person.id)}><UserPlus size={15} /></button></div>)}{!suggestedPeople.length && <p className="side-empty">Invite your people to see them here.</p>}<button className="view-more" onClick={() => { setSuggestionOffset((offset) => offset + 3 >= suggestedPeople.length ? 0 : offset + 3); setPage('Friends') }}>Discover people <ArrowRight size={14} /></button></section><section className="side-section online-section"><div className="section-title"><h3>Your friends</h3><span className="online-count">{friends.length} connected</span></div>{friends.slice(0, 4).map((person) => <button className="online-person" key={person.id} onClick={() => openChat(person)}><Avatar profile={person} size="small" /><span>{nameOf(person)}</span><MessageCircle size={15} /></button>)}{!friends.length && <p className="side-empty">Friend requests are the first step to your circle.</p>}</section><footer className="right-footer"><span>SocialPulse</span></footer></aside>
-    </div>{toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}<button onClick={() => setToast('')} aria-label="Dismiss"><X size={14} /></button></div>}{call && <FirebaseCallModal key={call.callId} call={call} onAccept={acceptCall} onEnd={() => finishCall()} onToggleTrack={toggleCallTrack} version={callVersion} />}
+    </div>{toast && <div className="toast"><span className="toast-check"><Check size={14} /></span>{toast}<button onClick={() => setToast('')} aria-label="Dismiss"><X size={14} /></button></div>}{imagePreviewUrl && <div className="media-preview-backdrop" onClick={() => setImagePreviewUrl('')}><div className="media-preview-dialog" onClick={(event) => event.stopPropagation()}><button className="media-preview-close" onClick={() => setImagePreviewUrl('')} aria-label="Close photo preview"><X size={18} /></button><img src={imagePreviewUrl} alt="Full size photo preview" /></div></div>}{viewOncePhoto && <div className="media-preview-backdrop view-once-backdrop"><div className="media-preview-dialog view-once-dialog"><div className="view-once-heading"><span>View-once photo</span><button className="media-preview-close" onClick={() => setViewOncePhoto(null)} aria-label="Close view-once photo"><X size={18} /></button></div><img src={viewOncePhoto.url} alt="View-once photo" /><small>This photo is now marked as opened for your account.</small></div></div>}{call && <FirebaseCallModal key={call.callId} call={call} onAccept={acceptCall} onEnd={() => finishCall()} onToggleTrack={toggleCallTrack} version={callVersion} />}
   </div>
 }
 
-function FirebaseFeed({ posts, profile, stories, userId, savedIds, composer, setComposer, mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onSave, onReact, onCommentReact, commentDrafts, setCommentDrafts, expanded, setExpanded, onComment, onLoadComments, onLoadOlderComments, commentLoading, hasMore, loadingMore, onLoadMore, onMessage, setPage }) {
+function FirebaseFeed({ posts, profile, stories, userId, savedIds, composer, setComposer, mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onSave, onEditPost, onDeletePost, onReact, onCommentReact, commentDrafts, setCommentDrafts, expanded, setExpanded, onComment, onLoadComments, onLoadOlderComments, commentLoading, hasMore, loadingMore, onLoadMore, onMessage, setPage }) {
   const [showGifInput, setShowGifInput] = useState(false)
+  const mediaPreviewUrl = useObjectUrl(mediaFile)
   return <>
     <div className="welcome-row"><div><span className="eyebrow">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase()}</span><h1>Your people, your pulse <span>✦</span></h1><p>Real updates from your SocialPulse circle.</p></div><span className="feed-filter"><Sparkles size={15} /> Latest <ChevronDown size={15} /></span></div>
     <FirebaseStories stories={stories} profile={profile} onCreate={onCreateStory} />
-    <form className="composer card cloud-composer" onSubmit={onPublish}><div className="composer-top"><Avatar profile={profile} /><textarea id="firebase-post-composer" value={composer} onChange={(event) => setComposer(event.target.value)} placeholder="What’s on your mind?" rows="2" maxLength="5000" /></div>{mediaFile && <div className="upload-preview"><span>{mediaFile.type.startsWith('video/') ? <Film size={15} /> : <Image size={15} />}</span><span>{mediaFile.name}</span><button type="button" onClick={() => setMediaFile(null)} aria-label="Remove attachment"><X size={14} /></button></div>}{showGifInput && <label className="gif-url-field"><span>GIF link</span><input type="url" value={gifUrl} onChange={(event) => setGifUrl(event.target.value)} maxLength="2048" placeholder="Paste a GIF link that starts with https://" /></label>}<div className="composer-bottom"><div className="composer-tools"><label className="composer-tool"><Image size={16} /> Photo or video<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setMediaFile(file); setGifUrl('') }; event.target.value = '' }} /></label><button type="button" className={`composer-tool${showGifInput ? ' active' : ''}`} onClick={() => { setShowGifInput((value) => !value); setMediaFile(null); if (showGifInput) setGifUrl('') }}><Smile size={16} /> GIF</button><span className="text-post-note">Photos, GIFs, and short videos</span></div><button className="button-primary post-button" disabled={busy || (!composer.trim() && !mediaFile && !gifUrl.trim())}>{busy ? <><span className="button-spinner" /> Posting…</> : <><Send size={15} /> Post</>}</button></div></form>
+    <form className="composer card cloud-composer" onSubmit={onPublish}><div className="composer-top"><Avatar profile={profile} /><textarea id="firebase-post-composer" value={composer} onChange={(event) => setComposer(event.target.value)} placeholder="What’s on your mind?" rows="2" maxLength="5000" /></div>{mediaFile && <div className="upload-preview"><span>{mediaFile.type.startsWith('video/') ? <Film size={15} /> : <Image size={15} />}</span><span>{mediaFile.name}</span><button type="button" onClick={() => setMediaFile(null)} aria-label="Remove attachment"><X size={14} /></button><div className="composer-media-preview">{mediaFile.type.startsWith('video/') ? <video src={mediaPreviewUrl} controls playsInline /> : <img src={mediaPreviewUrl} alt="Post attachment preview" />}</div></div>}{showGifInput && <label className="gif-url-field"><span>GIF link</span><input type="url" value={gifUrl} onChange={(event) => setGifUrl(event.target.value)} maxLength="2048" placeholder="Paste a GIF link that starts with https://" /></label>}{showGifInput && safeHttpsMediaUrl(gifUrl) && <img className="gif-link-preview" src={safeHttpsMediaUrl(gifUrl)} alt="GIF preview" /> }<div className="composer-bottom"><div className="composer-tools"><label className="composer-tool"><Image size={16} /> Photo or video<input type="file" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setMediaFile(file); setGifUrl('') }; event.target.value = '' }} /></label><button type="button" className={`composer-tool${showGifInput ? ' active' : ''}`} onClick={() => { setShowGifInput((value) => !value); setMediaFile(null); if (showGifInput) setGifUrl('') }}><Smile size={16} /> GIF</button><span className="text-post-note">Photos, GIFs, and short videos</span></div><button className="button-primary post-button" disabled={busy || (!composer.trim() && !mediaFile && !gifUrl.trim())}>{busy ? <><span className="button-spinner" /> Posting…</> : <><Send size={15} /> Post</>}</button></div></form>
     <div className="feed-heading"><h2>Community feed</h2><span>{posts.length} loaded</span></div>
-    {posts.length ? <div className="post-list">{posts.map((post) => <FirebasePost key={post.id} post={post} saved={savedIds.includes(post.id)} onSave={() => onSave(post.id)} onReact={(kind) => onReact(post, kind)} onCommentReact={(comment, kind) => onCommentReact(post, comment, kind)} commentDraft={commentDrafts[post.id] || ''} setCommentDraft={(value) => setCommentDrafts((current) => ({ ...current, [post.id]: value }))} expanded={expanded[post.id]} toggleExpanded={() => { const opening = !expanded[post.id]; setExpanded((current) => ({ ...current, [post.id]: opening })); if (opening && !post.commentsLoaded) onLoadComments(post.id) }} onComment={() => onComment(post.id)} onLoadComments={() => onLoadComments(post.id)} onLoadOlderComments={() => onLoadOlderComments(post.id)} commentsLoading={commentLoading[post.id]} onMessage={() => onMessage(post.author)} />)}</div> : <FirebaseEmpty icon={<MessageCircle size={22} />} title="Your feed is ready for a first post" text="Share a thought, or find friends to see their updates here." action="Find people" onAction={() => setPage('Friends')} />}
+    {posts.length ? <div className="post-list">{posts.map((post) => <FirebasePost key={post.id} post={post} owned={post.userId === userId} saved={savedIds.includes(post.id)} onSave={() => onSave(post.id)} onEditPost={onEditPost} onDeletePost={onDeletePost} onReact={(kind) => onReact(post, kind)} onCommentReact={(comment, kind) => onCommentReact(post, comment, kind)} commentDraft={commentDrafts[post.id] || ''} setCommentDraft={(value) => setCommentDrafts((current) => ({ ...current, [post.id]: value }))} expanded={expanded[post.id]} toggleExpanded={() => { const opening = !expanded[post.id]; setExpanded((current) => ({ ...current, [post.id]: opening })); if (opening && !post.commentsLoaded) onLoadComments(post.id) }} onComment={() => onComment(post.id)} onLoadComments={() => onLoadComments(post.id)} onLoadOlderComments={() => onLoadOlderComments(post.id)} commentsLoading={commentLoading[post.id]} onMessage={() => onMessage(post.author)} />)}</div> : <FirebaseEmpty icon={<MessageCircle size={22} />} title="Your feed is ready for a first post" text="Share a thought, or find friends to see their updates here." action="Find people" onAction={() => setPage('Friends')} />}
     {posts.length > 0 && hasMore && <button className="load-more-button" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? <><span className="button-spinner" /> Loading more…</> : 'Load older posts'}</button>}
   </>
 }
@@ -883,16 +969,28 @@ function FirebaseReels({ reels, onReact }) {
   return <div className="reels-page"><div className="page-heading"><div><span className="eyebrow">SHORT VIDEOS FROM YOUR CIRCLE</span><h1>Reels</h1><p>Watch short clips shared by SocialPulse members.</p></div></div>{playableReels.length ? <div className="reels-list">{playableReels.map((post) => <article className="reel-card card" key={post.id}><video src={post.mediaUrl} controls playsInline preload="metadata" /><div className="reel-details"><Avatar profile={post.author} size="small" /><div><b>{nameOf(post.author)}</b><small>{post.body || 'A moment from your circle'}</small></div><button className={`reel-like${post.mine ? ' active' : ''}`} onClick={() => onReact(post)}><span>{post.mine ? '♥' : '♡'}</span>{post.reactionCount || 0}</button></div></article>)}</div> : <FirebaseEmpty icon={<Film size={22} />} title="No reels yet" text="Share a short video from the feed and it will appear here." />}</div>
 }
 
-function FirebasePost({ post, saved, onSave, onReact, onCommentReact, commentDraft, setCommentDraft, expanded, toggleExpanded, onComment, onLoadComments, onLoadOlderComments, commentsLoading, onMessage }) {
+function FirebasePost({ post, owned, saved, onSave, onEditPost, onDeletePost, onReact, onCommentReact, commentDraft, setCommentDraft, expanded, toggleExpanded, onComment, onLoadComments, onLoadOlderComments, commentsLoading, onMessage }) {
   const [picker, setPicker] = useState(false)
   const [commentPicker, setCommentPicker] = useState(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editBody, setEditBody] = useState(post.body || '')
+  const [savingEdit, setSavingEdit] = useState(false)
+  useEffect(() => { if (!editing) setEditBody(post.body || '') }, [post.body, editing])
+  const saveEdit = async (event) => {
+    event.preventDefault()
+    setSavingEdit(true)
+    const savedSuccessfully = await onEditPost(post.id, editBody)
+    setSavingEdit(false)
+    if (savedSuccessfully) setEditing(false)
+  }
   const counts = new Map()
   post.reactions.forEach((reaction) => counts.set(reaction.kind, (counts.get(reaction.kind) || 0) + 1))
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
   const totalReactions = post.reactionCount ?? post.reactions.length
   return <article className="post-card card">
-    <header className="post-header"><div className="post-author"><Avatar profile={post.author} /><div><b>{nameOf(post.author)}</b><span>@{post.author?.username} <i>·</i> {dateLabel(post.createdAt)}</span></div></div><button className="icon-button post-menu" title={saved ? 'Remove saved post' : 'Save post'} aria-label={saved ? 'Remove saved post' : 'Save post'} onClick={onSave}><Bookmark size={17} fill={saved ? 'currentColor' : 'none'} /></button></header>
-    {post.body && <p className="post-text">{post.body}</p>}
+    <header className="post-header"><div className="post-author"><Avatar profile={post.author} /><div><b>{nameOf(post.author)}</b><span>@{post.author?.username} <i>·</i> {dateLabel(post.createdAt)}{post.editedAt && ' · edited'}</span></div></div><div className="post-menu-wrap"><button className="icon-button post-menu" title="Post options" aria-label="Post options" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}><MoreHorizontal size={19} /></button>{menuOpen && <div className="post-options-menu">{owned && <><button onClick={() => { setEditing(true); setMenuOpen(false) }}>Edit post</button><button className="danger-action" onClick={() => { setMenuOpen(false); onDeletePost(post.id) }}>Delete post</button></>}<button onClick={() => { setMenuOpen(false); onSave() }}><Bookmark size={14} />{saved ? 'Remove saved post' : 'Save post'}</button></div>}</div></header>
+    {editing ? <form className="post-edit-form" onSubmit={saveEdit}><textarea value={editBody} onChange={(event) => setEditBody(event.target.value)} maxLength="5000" rows="4" aria-label="Edit post text" /><div><small>{editBody.length}/5000</small><button type="button" className="pending-button" onClick={() => { setEditing(false); setEditBody(post.body || '') }}>Cancel</button><button className="button-primary" disabled={savingEdit}>{savingEdit ? 'Saving…' : 'Save changes'}</button></div></form> : post.body && <p className="post-text">{post.body}</p>}
     {post.mediaUrl && <div className={`post-media${post.mediaType === 'video' ? ' post-media-video' : ''}`}>{post.mediaType === 'video' ? <video src={post.mediaUrl} controls playsInline preload="metadata" /> : <img src={post.mediaUrl} alt={post.mediaType === 'gif' ? 'Shared GIF' : 'Shared photo'} loading="lazy" />}</div>}
     <div className="post-reaction-row"><span className="reaction-count">{top.map(([kind]) => <span key={kind}>{emojiFor(kind)}</span>)}<small>{totalReactions} {totalReactions === 1 ? 'reaction' : 'reactions'}</small></span><button className="comment-count" onClick={toggleExpanded}>{post.commentCount} {post.commentCount === 1 ? 'comment' : 'comments'}</button></div>
     <div className="post-actions"><div className="reaction-action-wrap"><button className={`post-action${post.mine ? ' reacted' : ''}`} onClick={() => onReact(post.mine || 'Like')} onMouseEnter={() => setPicker(true)}><span className="action-emoji">{post.mine ? emojiFor(post.mine) : <ThumbsUp size={17} />}</span>{post.mine || 'Like'}</button>{picker && <div className="cloud-picker-wrap" onMouseEnter={() => setPicker(true)} onMouseLeave={() => setPicker(false)}><FirebaseReactionPicker onChoose={(kind) => { onReact(kind); setPicker(false) }} /></div>}</div><button className="post-action" onClick={toggleExpanded}><MessageCircle size={17} /> Comment</button><button className="post-action" onClick={onMessage}><Send size={16} /> Message</button></div>
@@ -918,8 +1016,19 @@ function FirebaseFriends({ userId, profiles, searchResults, accepted, incoming, 
   return <div className="friends-page"><div className="page-heading"><div><span className="eyebrow">REAL PEOPLE, REAL CONNECTIONS</span><h1>Friends <span className="count-pill">{friends.length}</span></h1><p>Connect with people and share your everyday moments.</p></div></div><div className="friends-tabs"><button className={tab === 'Discover' ? 'active' : ''} onClick={() => setTab('Discover')}>Discover</button><button className={tab === 'Your friends' ? 'active' : ''} onClick={() => setTab('Your friends')}>Your friends</button><button className={tab === 'Requests' ? 'active' : ''} onClick={() => setTab('Requests')}>Requests {incoming.length ? <i>{incoming.length}</i> : null}</button></div>{tab === 'Discover' && <div className="friend-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search SocialPulse members" /></div>}{tab === 'Requests' ? incoming.length ? <div className="friend-grid">{incoming.map((request) => { const person = profiles.find((item) => item.id === request.requesterId); return <article className="friend-card card" key={request.id}><div className="friend-cover friend-cover-request" /><Avatar profile={person} size="large" /><div className="friend-info"><h3>{nameOf(person)}</h3><p>@{person?.username}</p><span>Friend request · {dateLabel(request.createdAt)}</span><div className="friend-actions"><button className="button-primary" onClick={() => onAccept(request)}><Check size={15} /> Accept</button><button className="pending-button" onClick={() => onDecline(request)}>Decline</button></div></div></article> })}</div> : <FirebaseEmpty icon={<Users size={22} />} title="No friend requests" text="New requests will show up here." /> : cards.length ? <div className="friend-grid">{cards.map((person) => { const pending = outgoing.some((row) => row.addresseeId === person.id); return <article className="friend-card card" key={person.id}><div className="friend-cover" /><Avatar profile={person} size="large" /><div className="friend-info"><h3>{nameOf(person)}</h3><p>@{person.username}</p><span>{person.statusText || person.bio || 'A SocialPulse member'}</span><div className="friend-actions">{tab === 'Your friends' ? <button className="button-primary" onClick={() => onMessage(person)}><MessageCircle size={15} /> Message</button> : <button className={pending ? 'pending-button' : 'button-primary'} onClick={() => !pending && onRequest(person.id)}>{pending ? <><Check size={15} /> Request sent</> : <><UserPlus size={15} /> Add friend</>}</button>}</div></div></article> })}</div> : <FirebaseEmpty icon={tab === 'Your friends' ? <Users size={22} /> : <Search size={22} />} title={tab === 'Your friends' ? 'Your circle is just getting started' : 'No members found'} text={tab === 'Your friends' ? 'Find people on SocialPulse and send them a friend request.' : 'Try another name or invite a friend to join.'} />}</div>
 }
 
-function FirebaseMessages({ conversations, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder, userId, profileMap, onSend, onCall }) {
-  return <div className="messages-page"><div className="page-heading messages-heading"><div><span className="eyebrow">PRIVATE CONVERSATIONS</span><h1>Messages</h1><p>Messages update in real time between friends.</p></div></div><div className="messages-layout card"><div className="conversation-list">{conversations.map((conversation) => <button key={conversation.id} className={`conversation-item${active?.id === conversation.id ? ' active' : ''}`} onClick={() => setActive(conversation)}><Avatar profile={conversation.person} /><span className="conversation-copy"><b>{nameOf(conversation.person)}</b><small>Open conversation</small></span><ChevronRight size={15} /></button>)}{!conversations.length && <p className="conversation-empty">Your conversations will appear here after you message a friend.</p>}</div><section className="chat-panel">{active ? <><header className="chat-header"><Avatar profile={active.person} /><div><b>{nameOf(active.person)}</b><span>@{active.person?.username}</span></div><div className="chat-controls"><button className="icon-button" title="Voice call" onClick={() => onCall(active.person, 'voice')}><Phone size={18} /></button><button className="icon-button" title="Video call" onClick={() => onCall(active.person, 'video')}><Video size={19} /></button></div></header><div className="chat-history"><div className="chat-date">MESSAGES ARE CLOUD-SAVED</div>{messagesHasMore && <button className="load-older-messages" onClick={onLoadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading older messages…' : 'Load older messages'}</button>}{messages.map((message) => <div className={`message-line ${message.senderId === userId ? 'mine' : 'theirs'}`} key={message.id}>{message.senderId !== userId && <Avatar profile={profileMap.get(message.senderId)} size="tiny" />}<div><p>{message.body}</p><small>{timestampDate(message.createdAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) || 'Sending…'}</small></div></div>)}{!messages.length && <div className="empty-chat">Say hello to {nameOf(active.person)}.</div>}</div><form className="chat-compose" onSubmit={onSend}><input name="message" placeholder={`Message ${nameOf(active.person)}…`} autoComplete="off" maxLength="5000" /><button className="send-message" aria-label="Send message"><Send size={17} /></button></form></> : <div className="empty-chat"><span className="empty-chat-icon"><MessageCircle size={24} /></span><b>Your messages</b><p>Choose a conversation or add a friend to get started.</p></div>}</section></div></div>
+function FirebaseMessages({ conversations, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder, userId, profileMap, onSend, onDeleteForEveryone, onViewOnce, onPreviewImage, onCall }) {
+  const [attachment, setAttachment] = useState(null)
+  const [viewOnce, setViewOnce] = useState(false)
+  const [sending, setSending] = useState(false)
+  const attachmentUrl = useObjectUrl(attachment)
+  useEffect(() => { setAttachment(null); setViewOnce(false) }, [active?.id])
+  const submit = async (event) => {
+    setSending(true)
+    const sent = await onSend(event, { file: attachment, viewOnce })
+    setSending(false)
+    if (sent) { setAttachment(null); setViewOnce(false) }
+  }
+  return <div className="messages-page"><div className="page-heading messages-heading"><div><span className="eyebrow">PRIVATE CONVERSATIONS</span><h1>Messages</h1><p>Messages update in real time between friends.</p></div></div><div className="messages-layout card"><div className="conversation-list">{conversations.map((conversation) => <button key={conversation.id} className={`conversation-item${active?.id === conversation.id ? ' active' : ''}`} onClick={() => setActive(conversation)}><Avatar profile={conversation.person} /><span className="conversation-copy"><b>{nameOf(conversation.person)}</b><small>Open conversation</small></span><ChevronRight size={15} /></button>)}{!conversations.length && <p className="conversation-empty">Your conversations will appear here after you message a friend.</p>}</div><section className="chat-panel">{active ? <><header className="chat-header"><Avatar profile={active.person} /><div><b>{nameOf(active.person)}</b><span>@{active.person?.username}</span></div><div className="chat-controls"><button className="icon-button" title="Voice call" onClick={() => onCall(active.person, 'voice')}><Phone size={18} /></button><button className="icon-button" title="Video call" onClick={() => onCall(active.person, 'video')}><Video size={19} /></button></div></header><div className="chat-history"><div className="chat-date">MESSAGES ARE CLOUD-SAVED</div>{messagesHasMore && <button className="load-older-messages" onClick={onLoadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading older messages…' : 'Load older messages'}</button>}{messages.map((message) => <div className={`message-line ${message.senderId === userId ? 'mine' : 'theirs'}`} key={message.id}>{message.senderId !== userId && <Avatar profile={profileMap.get(message.senderId)} size="tiny" />}<div className="message-bubble">{message.deletedForEveryone ? <p className="message-deleted">This message was deleted.</p> : <>{message.body && <p>{message.body}</p>}{message.mediaUrl && (message.viewOnce ? message.senderId === userId ? <span className="view-once-sent">◉ View-once photo sent</span> : <button className="view-once-open" onClick={() => onViewOnce(message)}>◉ Open view-once photo</button> : <button className="chat-photo-preview" onClick={() => onPreviewImage(message.mediaUrl)}><img src={message.mediaUrl} alt="Photo shared in chat" loading="lazy" /></button>)}</>}<div className="message-meta"><small>{timestampDate(message.createdAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) || 'Sending…'}</small>{message.senderId === userId && !message.deletedForEveryone && <button className="delete-message-button" onClick={() => onDeleteForEveryone(message)}>Delete for everyone</button>}</div></div></div>)}{!messages.length && <div className="empty-chat">Say hello to {nameOf(active.person)}.</div>}</div><form className="chat-compose" onSubmit={(event) => { event.preventDefault(); void submit(event) }}>{attachment && <div className="chat-attachment-preview"><img src={attachmentUrl} alt="Message photo preview" /><span>{viewOnce ? 'View once' : 'Photo preview'}</span><button type="button" onClick={() => { setAttachment(null); setViewOnce(false) }} aria-label="Remove photo"><X size={14} /></button></div>}<div className="chat-compose-row"><input name="message" placeholder={`Message ${nameOf(active.person)}…`} autoComplete="off" maxLength="5000" /><label className="chat-attach-button" title="Attach a photo"><Image size={17} /><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" onChange={(event) => { const file = event.target.files?.[0]; if (file) { setAttachment(file); setViewOnce(false) }; event.target.value = '' }} /></label><label className="view-once-toggle"><input type="checkbox" checked={viewOnce} disabled={!attachment} onChange={(event) => setViewOnce(event.target.checked)} />View once</label><button className="send-message" aria-label="Send message" disabled={sending}>{sending ? <span className="button-spinner" /> : <Send size={17} />}</button></div></form></> : <div className="empty-chat"><span className="empty-chat-icon"><MessageCircle size={24} /></span><b>Your messages</b><p>Choose a conversation or add a friend to get started.</p></div>}</section></div></div>
 }
 
 function FirebaseCalls({ friends, onCall }) {
@@ -930,8 +1039,37 @@ function FirebaseSaved({ posts, onSave }) {
   return <div className="saved-page"><div className="page-heading"><div><span className="eyebrow">KEEP THE GOOD STUFF</span><h1>Saved posts</h1><p>Only you can see the posts you save.</p></div></div>{posts.length ? <div className="post-list">{posts.map((post) => <article className="saved-post card" key={post.id}><span className="saved-bookmark"><Bookmark size={17} fill="currentColor" /></span><div><b>{nameOf(post.author)}</b><span>{dateLabel(post.createdAt)}</span><p>{post.body}</p><button onClick={() => onSave(post.id)}>Remove from saved <X size={13} /></button></div></article>)}</div> : <FirebaseEmpty icon={<Bookmark size={22} />} title="Nothing saved yet" text="Save a post to find it here later." />}</div>
 }
 
-function FirebaseProfile({ profile, user, editOpen, setEditOpen, name, setName, bio, setBio, headline, setHeadline, location, setLocation, website, setWebsite, status, setStatus, photoBusy, onPhotoSelected, onSave, onExport, onLogout }) {
-  return <div className="profile-page"><div className="page-heading"><div><span className="eyebrow">YOUR SOCIALPULSE ACCOUNT</span><h1>Profile</h1><p>Manage how you show up in your circle.</p></div><button className="pending-button" onClick={onLogout}><LogOut size={15} /> Log out</button></div><div className="profile-card card"><div className="profile-cover" /><Avatar profile={profile} size="profile" /><div className="profile-content"><h2>{nameOf(profile)}</h2><span>@{profile?.username}</span>{profile?.statusText && <span className="profile-status">✦ {profile.statusText}</span>}{profile?.headline && <b className="profile-headline">{profile.headline}</b>}<p>{profile?.bio || 'Add a short bio so friends can get to know you.'}</p>{profile?.location && <span className="profile-detail">📍 {profile.location}</span>}{profile?.website && <a className="profile-detail profile-website" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>}<div className="profile-buttons"><label className={`profile-photo-button${photoBusy ? ' busy' : ''}`}><Camera size={15} />{photoBusy ? 'Uploading…' : 'Change photo'}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={photoBusy} onChange={(event) => { const file = event.target.files?.[0]; if (file) onPhotoSelected(file); event.target.value = '' }} /></label><button className="button-primary" onClick={() => setEditOpen((value) => !value)}>{editOpen ? 'Cancel' : 'Edit profile'}</button><button className="pending-button" type="button" onClick={onExport}>Export profile &amp; posts</button></div></div>{editOpen && <form className="profile-edit-form" onSubmit={onSave}><label>Display name<input value={name} onChange={(event) => setName(event.target.value)} required minLength="2" maxLength="80" /></label><label>Status<input value={status} onChange={(event) => setStatus(event.target.value)} maxLength="80" placeholder="What are you up to?" /></label><label>Headline<input value={headline} onChange={(event) => setHeadline(event.target.value)} maxLength="120" placeholder="What do you do or love?" /></label><label>Bio<textarea value={bio} onChange={(event) => setBio(event.target.value)} rows="3" maxLength="180" /></label><label>Location<input value={location} onChange={(event) => setLocation(event.target.value)} maxLength="80" placeholder="City or region" /></label><label>Website<input type="url" value={website} onChange={(event) => setWebsite(event.target.value)} maxLength="200" placeholder="https://example.com" /></label><small className="profile-validation-hint">Use an HTTPS website link. Your email stays in your account and is not shown on your public profile.</small><button className="button-primary">Save profile</button></form>}<div className="profile-account-row"><span><b>Sign-in email</b><small>{user.email}</small></span></div></div></div>
+function FirebaseAdminDashboard() {
+  const [dashboard, setDashboard] = useState(null)
+  const [search, setSearch] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    const timer = setTimeout(() => {
+      setLoading(true)
+      setError('')
+      apiRequest(`/api/admin/dashboard?search=${encodeURIComponent(search.trim())}`)
+        .then((result) => { if (active) setDashboard(result) })
+        .catch((requestError) => { if (active) setError(requestError.message || 'Could not load the admin dashboard.') })
+        .finally(() => { if (active) setLoading(false) })
+    }, 180)
+    return () => { active = false; clearTimeout(timer) }
+  }, [search])
+
+  const stats = dashboard?.stats || {}
+  const cards = [
+    { label: 'Registered users', value: stats.users, icon: Users },
+    { label: 'Posts', value: stats.posts, icon: Activity },
+    { label: 'Active stories', value: stats.activeStories, icon: Film },
+    { label: 'Messages', value: stats.messages, icon: MessageCircle },
+  ]
+  return <div className="admin-page"><div className="page-heading admin-heading"><div><span className="eyebrow">SOCIALPULSE OPERATIONS</span><h1>Admin dashboard</h1><p>Account and community activity at a glance.</p></div><span className="admin-readonly-pill"><ShieldCheck size={14} /> Admin access</span></div>{error && <div className="admin-error" role="alert">{error}</div>}<div className="admin-stat-grid">{cards.map(({ label, value, icon: Icon }) => <article className="admin-stat-card card" key={label}><span className="admin-stat-icon"><Icon size={17} /></span><div><small>{label}</small><strong>{Number(value || 0).toLocaleString()}</strong></div></article>)}</div><div className="admin-content-grid"><section className="admin-panel card"><header><div><h2>Members</h2><p>Newest accounts</p></div><label className="admin-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" /></label></header>{loading && !dashboard ? <p className="admin-loading">Loading dashboard…</p> : dashboard?.users?.length ? <div className="admin-user-list">{dashboard.users.map((member) => <article className="admin-user-row" key={member.id}><span className="admin-user-avatar">{String(member.displayName || 'M').trim().slice(0, 1).toUpperCase()}</span><span className="admin-user-copy"><b>{member.displayName || 'SocialPulse member'}</b><small>{member.email}</small></span><time>{dateLabel(member.createdAt)}</time></article>)}</div> : <p className="admin-empty">No matching accounts.</p>}{loading && dashboard && <small className="admin-refreshing">Updating…</small>}</section><section className="admin-panel card"><header><div><h2>Recent posts</h2><p>Latest community posts</p></div><span className="admin-post-count">{dashboard?.posts?.length || 0} shown</span></header>{dashboard?.posts?.length ? <div className="admin-post-list">{dashboard.posts.map((post) => <article className="admin-post-row" key={post.id}><div className="admin-post-meta"><b>{post.authorName || post.authorEmail || 'SocialPulse member'}</b><time>{dateLabel(post.createdAt)}</time></div>{post.body && <p>{post.body}</p>}{post.mediaUrl && <a href={safeHttpsMediaUrl(post.mediaUrl) || undefined} target="_blank" rel="noreferrer">{post.mediaType === 'video' ? 'Open shared video' : 'Open shared image'} <ArrowRight size={13} /></a>}</article>)}</div> : <p className="admin-empty">No posts to show.</p>}</section></div></div>
+}
+
+function FirebaseProfile({ profile, user, profilePosts, editOpen, setEditOpen, name, setName, bio, setBio, headline, setHeadline, location, setLocation, website, setWebsite, status, setStatus, photoBusy, photoFile, onPhotoSelected, onCancelPhoto, onSavePhoto, onPreviewPhoto, onSave, onExport, onLogout }) {
+  const photoDraftUrl = useObjectUrl(photoFile)
+  return <div className="profile-page"><div className="page-heading"><div><span className="eyebrow">YOUR SOCIALPULSE ACCOUNT</span><h1>Profile</h1><p>Manage how you show up in your circle.</p></div><button className="pending-button" onClick={onLogout}><LogOut size={15} /> Log out</button></div><div className="profile-card card"><div className="profile-cover" /><button className="profile-avatar-preview" onClick={() => profile?.avatarUrl && onPreviewPhoto(profile.avatarUrl)} title={profile?.avatarUrl ? 'Preview profile photo' : undefined}>{photoDraftUrl ? <img src={photoDraftUrl} alt="New profile photo preview" /> : <Avatar profile={profile} size="profile" />}</button><div className="profile-content"><h2>{nameOf(profile)}</h2><span>@{profile?.username}</span>{profile?.statusText && <span className="profile-status">✦ {profile.statusText}</span>}{profile?.headline && <b className="profile-headline">{profile.headline}</b>}<p>{profile?.bio || 'Add a short bio so friends can get to know you.'}</p>{profile?.location && <span className="profile-detail">📍 {profile.location}</span>}{profile?.website && <a className="profile-detail profile-website" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>}<div className="profile-buttons"><label className={`profile-photo-button${photoBusy ? ' busy' : ''}`}><Camera size={15} />{photoBusy ? 'Uploading…' : 'Choose photo'}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={photoBusy} onChange={(event) => { const file = event.target.files?.[0]; if (file) onPhotoSelected(file); event.target.value = '' }} /></label><button className="button-primary" onClick={() => setEditOpen((value) => !value)}>{editOpen ? 'Cancel' : 'Edit profile'}</button><button className="pending-button" type="button" onClick={onExport}>Export profile &amp; posts</button></div>{photoFile && <div className="profile-photo-review"><img src={photoDraftUrl} alt="Selected profile photo preview" /><div><b>Preview your new profile photo</b><small>{photoFile.name}</small></div><button type="button" className="pending-button" onClick={onCancelPhoto}>Cancel</button><button type="button" className="button-primary" disabled={photoBusy} onClick={onSavePhoto}>{photoBusy ? 'Uploading…' : 'Save photo'}</button></div>}</div>{editOpen && <form className="profile-edit-form" onSubmit={onSave}><label>Display name<input value={name} onChange={(event) => setName(event.target.value)} required minLength="2" maxLength="80" /></label><label>Status<input value={status} onChange={(event) => setStatus(event.target.value)} maxLength="80" placeholder="What are you up to?" /></label><label>Headline<input value={headline} onChange={(event) => setHeadline(event.target.value)} maxLength="120" placeholder="What do you do or love?" /></label><label>Bio<textarea value={bio} onChange={(event) => setBio(event.target.value)} rows="3" maxLength="180" /></label><label>Location<input value={location} onChange={(event) => setLocation(event.target.value)} maxLength="80" placeholder="City or region" /></label><label>Website<input type="url" value={website} onChange={(event) => setWebsite(event.target.value)} maxLength="200" placeholder="https://example.com" /></label><small className="profile-validation-hint">Use an HTTPS website link. Your email stays in your account and is not shown on your public profile.</small><button className="button-primary">Save profile</button></form>}<div className="profile-account-row"><span><b>Sign-in email</b><small>{user.email}</small></span></div></div><section className="profile-posts card"><h2>Your posts <small>{profilePosts.length}</small></h2>{profilePosts.length ? profilePosts.map((post) => <article key={post.id} className="profile-post-row"><span>{dateLabel(post.createdAt)}</span>{post.body && <p>{post.body}</p>}{post.mediaUrl && (post.mediaType === 'video' ? <video src={post.mediaUrl} controls playsInline preload="metadata" /> : <img src={post.mediaUrl} alt="Your post" loading="lazy" />)}</article>) : <p>You haven’t shared a post yet.</p>}</section></div>
 }
 
 function FirebaseCallModal({ call, onAccept, onEnd, onToggleTrack, version }) {

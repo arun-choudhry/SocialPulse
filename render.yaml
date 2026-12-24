@@ -20,3 +20,5 @@ services:
         sync: false
       - key: SOCIALPULSE_ALLOWED_ORIGINS
         value: https://socialpulse-hub.web.app
+      - key: SOCIALPULSE_ADMIN_EMAILS
+        sync: false
