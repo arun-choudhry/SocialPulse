@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Menu,
-  MessageCircle, Mic, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, Plus, Search,
+  MessageCircle, Mic, MicOff, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, Plus, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
-  UserCheck, UserPlus, UserRound, Users, Video, X,
+  UserCheck, UserPlus, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import {
   changePassword, deleteAccount, requestEmailVerification, signOut, updateProfile,
@@ -113,7 +113,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const profileMapRef = useRef(profileMap)
   const callRef = useRef(null)
   const peerRef = useRef(null)
+  const extraPeersRef = useRef(new Map())
   const localStreamRef = useRef(null)
+  const screenStreamRef = useRef(null)
   const remoteStreamRef = useRef(null)
   const pendingIceRef = useRef(new Map())
   const processedSignalsRef = useRef(new Set())
@@ -485,7 +487,15 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     if (sendEnd && current?.conversationId && current?.otherUserId && current?.callId) {
       sendSignal(current.conversationId, { type: 'end', callId: current.callId, from: user.uid, to: current.otherUserId }).catch(() => {})
     }
+    if (sendEnd && current?.callId) {
+      extraPeersRef.current.forEach(({ conversationId, uid }) => {
+        sendSignal(conversationId, { type: 'end', callId: current.callId, from: user.uid, to: uid }).catch(() => {})
+      })
+    }
     peerRef.current?.close(); peerRef.current = null
+    extraPeersRef.current.forEach(({ pc }) => pc.close())
+    extraPeersRef.current.clear()
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop()); screenStreamRef.current = null
     localStreamRef.current?.getTracks().forEach((t) => t.stop()); localStreamRef.current = null
     remoteStreamRef.current?.getTracks().forEach((t) => t.stop()); remoteStreamRef.current = null
     callRef.current = null; setCall(null)
@@ -506,13 +516,19 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
             pendingIceRef.current.delete(payload.callId)
           } else if (payload.type === 'end' && current?.callId === payload.callId) {
             finishCall(false)
-          } else if (payload.type === 'answer' && current?.callId === payload.callId && peerRef.current) {
-            peerRef.current.setRemoteDescription(payload.description).then(async () => {
-              for (const cand of [...(current.pendingIce || []), ...(pendingIceRef.current.get(payload.callId) || [])]) await peerRef.current.addIceCandidate(cand)
-              pendingIceRef.current.delete(payload.callId)
-            }).catch(() => {})
+          } else if (payload.type === 'answer' && current?.callId === payload.callId) {
+            const extra = extraPeersRef.current.get(payload.from)
+            const targetPc = extra?.pc || peerRef.current
+            if (targetPc) {
+              targetPc.setRemoteDescription(payload.description).then(async () => {
+                for (const cand of [...(current.pendingIce || []), ...(pendingIceRef.current.get(payload.callId) || [])]) await targetPc.addIceCandidate(cand)
+                pendingIceRef.current.delete(payload.callId)
+              }).catch(() => {})
+            }
           } else if (payload.type === 'ice' && payload.candidate) {
-            if (peerRef.current?.remoteDescription && current?.callId === payload.callId) peerRef.current.addIceCandidate(payload.candidate).catch(() => {})
+            const extra = extraPeersRef.current.get(payload.from)
+            const targetPc = extra?.pc || peerRef.current
+            if (targetPc?.remoteDescription && current?.callId === payload.callId) targetPc.addIceCandidate(payload.candidate).catch(() => {})
             else pendingIceRef.current.set(payload.callId, [...(pendingIceRef.current.get(payload.callId) || []), payload.candidate])
           }
         })
@@ -913,9 +929,139 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     } catch (error) { finishCall(); onFlash(friendlyError(error), 'error') }
   }
 
-  const toggleCallTrack = (kind) => {
-    localStreamRef.current?.getTracks().filter((t) => t.kind === kind).forEach((t) => { t.enabled = !t.enabled })
+  const allActivePeers = () => {
+    const list = []
+    if (peerRef.current && callRef.current?.conversationId && callRef.current?.otherUserId) {
+      list.push({ pc: peerRef.current, conversationId: callRef.current.conversationId, uid: callRef.current.otherUserId })
+    }
+    extraPeersRef.current.forEach((entry) => list.push(entry))
+    return list
+  }
+
+  const toggleCallTrack = async (kind) => {
+    if (kind === 'audio') {
+      const tracks = localStreamRef.current?.getAudioTracks() || []
+      const nextEnabled = !(tracks[0]?.enabled ?? true)
+      tracks.forEach((t) => { t.enabled = nextEnabled })
+      setCall((c) => c ? { ...c, muted: !nextEnabled } : c)
+      setCallVersion((v) => v + 1)
+      return
+    }
+    // Switching audio call → video call, or toggling camera on/off.
+    const existingVideo = localStreamRef.current?.getVideoTracks() || []
+    if (!existingVideo.length) {
+      try {
+        const videoStream = await navigator.mediaDevices.getUserMedia({ video: true })
+        const [videoTrack] = videoStream.getVideoTracks()
+        if (!videoTrack) return
+        if (!localStreamRef.current) localStreamRef.current = new MediaStream()
+        localStreamRef.current.addTrack(videoTrack)
+        for (const { pc, conversationId, uid } of allActivePeers()) {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+          if (sender) await sender.replaceTrack(videoTrack)
+          else pc.addTrack(videoTrack, localStreamRef.current)
+          if (callRef.current?.callId) {
+            const offer = await pc.createOffer()
+            await pc.setLocalDescription(offer)
+            await sendSignal(conversationId, {
+              type: 'offer', callId: callRef.current.callId, mode: 'video',
+              from: user.uid, to: uid, description: pc.localDescription.toJSON(),
+            })
+          }
+        }
+        setCall((c) => c ? { ...c, mode: 'video', cameraOff: false, localStream: localStreamRef.current } : c)
+        setCallVersion((v) => v + 1)
+        onFlash('Switched to video call.')
+      } catch (error) {
+        onFlash(error?.name === 'NotAllowedError' ? 'Allow camera permission to switch to video.' : friendlyError(error), 'error')
+      }
+      return
+    }
+    const nextEnabled = !existingVideo[0].enabled
+    existingVideo.forEach((t) => { t.enabled = nextEnabled })
+    setCall((c) => c ? { ...c, cameraOff: !nextEnabled } : c)
     setCallVersion((v) => v + 1)
+  }
+
+  const toggleScreenShare = async () => {
+    const active = screenStreamRef.current
+    if (active) {
+      active.getTracks().forEach((t) => t.stop())
+      screenStreamRef.current = null
+      const camTrack = localStreamRef.current?.getVideoTracks()?.[0] || null
+      for (const { pc } of allActivePeers()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+        if (sender && camTrack) await sender.replaceTrack(camTrack).catch(() => {})
+      }
+      setCall((c) => c ? { ...c, sharingScreen: false, localStream: localStreamRef.current } : c)
+      setCallVersion((v) => v + 1)
+      return
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      onFlash('Screen sharing is not supported on this browser or device.', 'error')
+      return
+    }
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+      const [screenTrack] = displayStream.getVideoTracks()
+      if (!screenTrack) return
+      screenStreamRef.current = displayStream
+      for (const { pc, conversationId, uid } of allActivePeers()) {
+        const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+        if (sender) await sender.replaceTrack(screenTrack)
+        else pc.addTrack(screenTrack, displayStream)
+        if (!callRef.current?.mode || callRef.current.mode === 'voice') {
+          const offer = await pc.createOffer()
+          await pc.setLocalDescription(offer)
+          await sendSignal(conversationId, {
+            type: 'offer', callId: callRef.current.callId, mode: 'video',
+            from: user.uid, to: uid, description: pc.localDescription.toJSON(),
+          })
+        }
+      }
+      screenTrack.onended = () => {
+        screenStreamRef.current = null
+        const camTrack = localStreamRef.current?.getVideoTracks()?.[0] || null
+        allActivePeers().forEach(({ pc }) => {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+          if (sender && camTrack) sender.replaceTrack(camTrack).catch(() => {})
+        })
+        setCall((c) => c ? { ...c, sharingScreen: false, localStream: localStreamRef.current } : c)
+        setCallVersion((v) => v + 1)
+      }
+      setCall((c) => c ? { ...c, mode: 'video', sharingScreen: true, screenStream: displayStream } : c)
+      setCallVersion((v) => v + 1)
+      onFlash('Screen sharing started.')
+    } catch (error) {
+      if (error?.name !== 'NotAllowedError') onFlash(friendlyError(error), 'error')
+    }
+  }
+
+  const inviteFriendToCall = async (person) => {
+    const current = callRef.current
+    if (!current?.callId || !person?.id || extraPeersRef.current.has(person.id) || current.otherUserId === person.id) return
+    try {
+      const conv = await ensureConversation(person)
+      if (!conv) return
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] })
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          sendSignal(conv.id, { type: 'ice', callId: current.callId, from: user.uid, to: person.id, candidate: event.candidate.toJSON() }).catch(() => {})
+        }
+      }
+      localStreamRef.current?.getTracks().forEach((track) => pc.addTrack(track, localStreamRef.current))
+      extraPeersRef.current.set(person.id, { pc, conversationId: conv.id, uid: person.id, person })
+      const offer = await pc.createOffer()
+      await pc.setLocalDescription(offer)
+      await sendSignal(conv.id, {
+        type: 'offer', callId: current.callId, mode: current.mode || 'voice',
+        from: user.uid, to: person.id, description: pc.localDescription.toJSON(),
+      })
+      setCall((c) => c ? { ...c, participants: [...(c.participants || []), person] } : c)
+      onFlash(`Invited ${nameOf(person)} to the call.`)
+    } catch (error) {
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const exportMyData = async () => {
@@ -1387,7 +1533,19 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
           </div>
         </div>
       )}
-      {call && <CallModal key={call.callId} call={call} onAccept={acceptCall} onEnd={() => finishCall()} onToggleTrack={toggleCallTrack} version={callVersion} />}
+      {call && (
+        <CallModal
+          key={call.callId}
+          call={call}
+          friends={friends}
+          onAccept={acceptCall}
+          onEnd={() => finishCall()}
+          onToggleTrack={toggleCallTrack}
+          onToggleScreenShare={toggleScreenShare}
+          onInvite={inviteFriendToCall}
+          version={callVersion}
+        />
+      )}
       <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onSubmitted={(msg) => onFlash(msg)} />
       <AccountSwitcherModal
         open={switcherOpen}
@@ -2683,31 +2841,135 @@ function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, o
   )
 }
 
-function CallModal({ call, onAccept, onEnd, onToggleTrack, version }) {
+function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleScreenShare, onInvite, version }) {
   const remoteRef = useRef(null)
   const localRef = useRef(null)
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const [inviteQuery, setInviteQuery] = useState('')
+  const [elapsed, setElapsed] = useState(0)
+
   useEffect(() => { if (remoteRef.current && call.remoteStream) remoteRef.current.srcObject = call.remoteStream }, [call.remoteStream])
-  useEffect(() => { if (localRef.current && call.localStream) localRef.current.srcObject = call.localStream }, [call.localStream, version])
+  useEffect(() => {
+    const stream = call.sharingScreen && call.screenStream ? call.screenStream : call.localStream
+    if (localRef.current && stream) localRef.current.srcObject = stream
+  }, [call.localStream, call.screenStream, call.sharingScreen, call.mode, version])
+
+  useEffect(() => {
+    if (call.incoming) return undefined
+    const timer = window.setInterval(() => setElapsed((s) => s + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [call.incoming])
+
+  const formatDuration = (sec) => {
+    const m = String(Math.floor(sec / 60)).padStart(2, '0')
+    const s = String(sec % 60).padStart(2, '0')
+    return `${m}:${s}`
+  }
+
+  const invitedIds = new Set([call.otherUserId, ...(call.participants || []).map((p) => p.id)])
+  const invitableFriends = friends.filter((f) => nameOf(f).toLowerCase().includes(inviteQuery.toLowerCase()))
 
   return (
     <div className="modal-backdrop call-modal-backdrop" role="dialog" aria-modal="true" aria-label={`${call.mode} call`}>
-      <div className="card call-modal">
-        <button type="button" className="icon-btn modal-close" onClick={onEnd}><X size={18} /></button>
-        {call.mode === 'video' && call.remoteStream ? <video className="remote-video" ref={remoteRef} autoPlay playsInline /> : <Avatar profile={call.person} size="profile" />}
-        {call.mode === 'video' && call.localStream && <video className="local-video" ref={localRef} autoPlay playsInline muted />}
-        <h3>{nameOf(call.person)}</h3>
-        <p>{call.incoming ? 'Incoming' : call.connectionState === 'connected' ? 'Connected' : 'Connecting…'} · {call.mode} call</p>
-        <div className="call-btns">
+      <div className="card call-modal call-modal-enhanced">
+        <header className="call-modal-top">
+          <span className="call-status-pill">
+            <i className={call.connectionState === 'connected' ? 'live' : ''} />
+            {call.incoming ? 'Incoming' : call.connectionState === 'connected' ? formatDuration(elapsed) : 'Calling…'}
+          </span>
+          {call.sharingScreen && <span className="call-status-pill sharing"><MonitorUp size={12} /> Sharing screen</span>}
+          <button type="button" className="icon-btn tiny" aria-label="End call" onClick={onEnd}><X size={18} /></button>
+        </header>
+
+        <div className="call-stage">
+          {call.mode === 'video' && call.remoteStream ? (
+            <video className="remote-video" ref={remoteRef} autoPlay playsInline />
+          ) : (
+            <div className="call-avatar-stage">
+              <Avatar profile={call.person} size="profile" />
+              <h3>{nameOf(call.person)}</h3>
+              <p>{call.incoming ? `Incoming ${call.mode} call` : `${call.mode === 'video' ? 'Video' : 'Audio'} call · ${call.connectionState || 'connecting'}`}</p>
+            </div>
+          )}
+          {call.mode === 'video' && (call.localStream || call.screenStream) && (
+            <video className={`local-video${call.cameraOff && !call.sharingScreen ? ' is-off' : ''}`} ref={localRef} autoPlay playsInline muted />
+          )}
+        </div>
+
+        {(call.participants || []).length > 0 && (
+          <div className="call-participants-bar">
+            {call.participants.map((p) => (
+              <span key={p.id} className="call-participant-chip">
+                <Avatar profile={p} size="tiny" /> {nameOf(p).split(' ')[0]}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {inviteOpen && !call.incoming && (
+          <div className="call-invite-drawer">
+            <div className="call-invite-head">
+              <strong>Add people to call</strong>
+              <button type="button" className="icon-btn tiny" onClick={() => setInviteOpen(false)}><X size={15} /></button>
+            </div>
+            <input
+              className="call-invite-search"
+              value={inviteQuery}
+              onChange={(e) => setInviteQuery(e.target.value)}
+              placeholder="Search friends…"
+            />
+            <div className="call-invite-list">
+              {invitableFriends.map((f) => {
+                const already = invitedIds.has(f.id)
+                return (
+                  <div className="call-invite-row" key={f.id}>
+                    <Avatar profile={f} size="tiny" />
+                    <span>{nameOf(f)}</span>
+                    <button type="button" className="btn btn-primary btn-sm" disabled={already} onClick={() => onInvite(f)}>
+                      {already ? 'Invited' : 'Invite'}
+                    </button>
+                  </div>
+                )
+              })}
+              {!invitableFriends.length && <p className="muted-note center">No friends available to invite.</p>}
+            </div>
+          </div>
+        )}
+
+        <div className="call-controls-grid">
           {call.incoming ? (
             <>
-              <button type="button" className="btn btn-danger" onClick={onEnd}><PhoneOff size={18} /> Decline</button>
-              <button type="button" className="btn btn-primary" onClick={onAccept}><Phone size={18} /> Accept</button>
+              <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
+                <span className="call-ctrl-circle"><PhoneOff size={20} /></span>
+                <small>Decline</small>
+              </button>
+              <button type="button" className="call-ctrl-btn accept" onClick={onAccept}>
+                <span className="call-ctrl-circle"><Phone size={20} /></span>
+                <small>Accept</small>
+              </button>
             </>
           ) : (
             <>
-              <button type="button" className="btn btn-secondary" onClick={() => onToggleTrack('audio')}><Mic size={18} /></button>
-              {call.mode === 'video' && <button type="button" className="btn btn-secondary" onClick={() => onToggleTrack('video')}><Video size={18} /></button>}
-              <button type="button" className="btn btn-danger" onClick={onEnd}><PhoneOff size={18} /> End</button>
+              <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => onToggleTrack('audio')}>
+                <span className="call-ctrl-circle">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
+                <small>{call.muted ? 'Unmute' : 'Mute'}</small>
+              </button>
+              <button type="button" className={`call-ctrl-btn${call.cameraOff ? ' active' : ''}`} onClick={() => onToggleTrack('video')}>
+                <span className="call-ctrl-circle">{call.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}</span>
+                <small>{call.mode === 'voice' ? 'Video' : call.cameraOff ? 'Cam off' : 'Cam on'}</small>
+              </button>
+              <button type="button" className={`call-ctrl-btn${call.sharingScreen ? ' sharing' : ''}`} onClick={onToggleScreenShare}>
+                <span className="call-ctrl-circle">{call.sharingScreen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}</span>
+                <small>{call.sharingScreen ? 'Stop' : 'Share'}</small>
+              </button>
+              <button type="button" className={`call-ctrl-btn${inviteOpen ? ' sharing' : ''}`} onClick={() => setInviteOpen((v) => !v)}>
+                <span className="call-ctrl-circle"><UserPlus size={20} /></span>
+                <small>Add</small>
+              </button>
+              <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
+                <span className="call-ctrl-circle"><PhoneOff size={20} /></span>
+                <small>End</small>
+              </button>
             </>
           )}
         </div>
