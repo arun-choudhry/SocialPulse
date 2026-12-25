@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
-  CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Menu,
-  MessageCircle, Mic, MicOff, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Search,
+  CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
+  MessageCircle, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
@@ -2945,8 +2945,8 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
             <small>{call.mode === 'video' ? 'Video' : 'Audio'} · {statusText}</small>
           </div>
         </button>
-        <button type="button" className="icon-btn tiny" aria-label="Expand call" onClick={() => setMinimized(false)}>
-          <PictureInPicture2 size={16} />
+        <button type="button" className="icon-btn tiny" aria-label="Expand call" title="Expand call" onClick={() => setMinimized(false)}>
+          <Maximize2 size={15} />
         </button>
         <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
           <PhoneOff size={15} />
@@ -3006,14 +3006,20 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
               type="button"
               className={`call-hud-btn${nativePip ? ' active' : ''}`}
               aria-label="Picture in Picture"
-              title="Picture in Picture / Minimize"
+              title="Picture in Picture"
               onClick={togglePip}
             >
               <PictureInPicture2 size={18} />
             </button>
           )}
-          <button type="button" className="call-hud-btn" aria-label="End call" onClick={onEnd}>
-            <X size={19} />
+          <button
+            type="button"
+            className="call-hud-btn"
+            aria-label="Minimize call"
+            title="Minimize call"
+            onClick={() => setMinimized(true)}
+          >
+            <Minimize2 size={18} />
           </button>
         </div>
       </header>
