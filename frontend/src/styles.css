@@ -327,6 +327,7 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .tabs-bar button { border: 0; background: transparent; padding: 10px 4px; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; }
 .tabs-bar button.active { color: var(--accent); border-bottom-color: var(--accent); }
 .search-input { display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.search-only-bar { padding: 12px 16px; }
 .search-input input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 14px; }
 .people-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .person-card { padding: 18px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
@@ -688,16 +689,13 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   .admin-grid-2 { grid-template-columns: 1fr; }
 }
 @media (max-width: 820px) {
-  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; padding: 0 10px; gap: 8px; }
-  .topbar .brand-wordmark { display: none; }
-  .search-wrap { min-width: 0; padding: 0 10px; height: 38px; }
-  .top-actions { gap: 4px; }
-  .top-create-btn { width: 34px; height: 34px; padding: 0; }
-  .mobile-menu-btn { display: inline-grid; }
+  .topbar { display: none; }
   .topbar.has-mobile-feed-bar { display: block; height: auto; padding: 10px 14px; border-bottom: 0; background: var(--bg); }
   .topbar.has-mobile-feed-bar .topbar-left,
   .topbar.has-mobile-feed-bar .search-wrap,
   .topbar.has-mobile-feed-bar .top-actions { display: none; }
+  .search-desktop-heading { display: none; }
+  .search-only-bar { padding: 12px 16px; border-radius: 999px; }
   .mobile-feed-topbar {
     display: grid;
     grid-template-columns: 44px 1fr 44px;

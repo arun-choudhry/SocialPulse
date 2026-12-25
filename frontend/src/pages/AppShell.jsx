@@ -1898,11 +1898,16 @@ function FriendsView({
 
 function SearchView({ search, setSearch, profiles, posts, onNavigate, onRequest, accepted }) {
   return (
-    <div className="stack-page">
-      <div className="page-heading"><div><span className="eyebrow">DISCOVER</span><h1>Search</h1></div></div>
-      <label className="search-input card" style={{ padding: '12px 16px' }}>
+    <div className="stack-page search-view-page">
+      <div className="page-heading search-desktop-heading"><div><span className="eyebrow">DISCOVER</span><h1>Search</h1></div></div>
+      <label className="search-input card search-only-bar">
         <Search size={18} />
         <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search people or posts…" autoFocus />
+        {search && (
+          <button type="button" className="icon-btn tiny" onClick={() => setSearch('')} aria-label="Clear search">
+            <X size={15} />
+          </button>
+        )}
       </label>
       <h3>People ({profiles.length})</h3>
       <div className="people-grid">
