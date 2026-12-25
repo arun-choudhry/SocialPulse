@@ -471,6 +471,86 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  animation: callStageExpand 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: top center;
+}
+@keyframes callStageExpand {
+  from { opacity: 0.72; transform: translateY(-28px) scale(0.92); border-radius: 28px; }
+  to { opacity: 1; transform: translateY(0) scale(1); border-radius: 0; }
+}
+@keyframes callBannerMorphIn {
+  0% { opacity: 0; transform: translateY(-22px) scaleY(1.8) scaleX(0.96); border-radius: 28px; }
+  65% { opacity: 1; transform: translateY(2px) scaleY(0.96) scaleX(1.005); border-radius: 999px; }
+  100% { opacity: 1; transform: translateY(0) scale(1); border-radius: 999px; }
+}
+@keyframes callPhonePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.65; transform: scale(0.92); }
+}
+.call-top-banner {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  z-index: 145;
+  max-width: 560px;
+  margin: 0 auto;
+  height: 54px;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: 999px;
+  background: rgba(18, 27, 32, 0.94);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
+  animation: callBannerMorphIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top center;
+}
+.call-banner-circle {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f7f9;
+  display: grid;
+  place-items: center;
+  transition: transform 0.14s ease, background 0.16s ease;
+}
+.call-banner-circle:active { transform: scale(0.9); }
+.call-banner-circle.is-muted {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.call-banner-circle.is-end {
+  color: #ff5b65;
+  background: rgba(255, 255, 255, 0.08);
+}
+.call-banner-center {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: #5ee28a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.call-banner-phone {
+  animation: callPhonePulse 1.4s ease-in-out infinite;
+}
+.call-banner-center.is-live .call-banner-phone {
+  animation: none;
 }
 .call-fullscreen-stage {
   position: absolute;
@@ -486,6 +566,10 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   display: block;
 }
 .call-remote-full.is-hidden { display: none; }
+@keyframes callPipIn {
+  from { opacity: 0.65; transform: scale(1.18); }
+  to { opacity: 1; transform: scale(1); }
+}
 .call-fullscreen-overlay.is-mini-video {
   inset: auto 14px calc(92px + env(safe-area-inset-bottom)) auto;
   width: 148px;
@@ -497,6 +581,7 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   cursor: grab;
   user-select: none;
   background: #0d0b14;
+  animation: callPipIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .call-fullscreen-overlay.is-mini-video:active { cursor: grabbing; }
 .call-fullscreen-overlay.is-media-hidden {
@@ -508,6 +593,7 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   opacity: 0.001;
   pointer-events: none;
   z-index: 1;
+  animation: none;
 }
 .call-local-pip.is-mini-hidden {
   opacity: 0;

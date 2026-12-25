@@ -2898,17 +2898,18 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteQuery, setInviteQuery] = useState('')
   const [elapsed, setElapsed] = useState(0)
-  const [minimized, setMinimized] = useState(false)
+  const [viewMode, setViewMode] = useState('full') // 'full' | 'bar' | 'pip-video'
   const [nativePip, setNativePip] = useState(false)
   const [pipPos, setPipPos] = useState({ x: 16, y: 84 })
   const [miniPos, setMiniPos] = useState(null)
 
+  const minimized = viewMode !== 'full'
   const activeLocalStream = call.sharingScreen && call.screenStream ? call.screenStream : call.localStream
   const isFrontCam = !call.sharingScreen && call.facingMode !== 'environment'
   const remoteHasVideo = call.mode === 'video' && hasLiveVideo(call.remoteStream)
   const localHasVideo = call.mode === 'video' && (call.sharingScreen ? Boolean(call.screenStream) : hasLiveVideo(call.localStream))
-  const isMiniVideo = minimized && !nativePip && call.mode === 'video' && (remoteHasVideo || localHasVideo)
-  const isMiniPill = (minimized && !isMiniVideo) || nativePip
+  const isMiniVideo = viewMode === 'pip-video' && !nativePip && call.mode === 'video' && (remoteHasVideo || localHasVideo)
+  const isMiniPill = (viewMode === 'bar' || nativePip || (viewMode === 'pip-video' && !isMiniVideo))
 
   useEffect(() => {
     const el = remoteRef.current
@@ -2919,12 +2920,12 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     }
     const handleLeavePip = () => {
       setNativePip(false)
-      setMinimized(false)
+      setViewMode('full')
     }
     const handleWebkitMode = () => {
       const inPip = el.webkitPresentationMode === 'picture-in-picture'
       setNativePip(inPip)
-      if (!inPip) setMinimized(false)
+      if (!inPip) setViewMode('full')
     }
     el.addEventListener('leavepictureinpicture', handleLeavePip)
     el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
@@ -2943,12 +2944,12 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     }
     const handleLeavePip = () => {
       setNativePip(false)
-      setMinimized(false)
+      setViewMode('full')
     }
     const handleWebkitMode = () => {
       const inPip = el.webkitPresentationMode === 'picture-in-picture'
       setNativePip(inPip)
-      if (!inPip) setMinimized(false)
+      if (!inPip) setViewMode('full')
     }
     el.addEventListener('leavepictureinpicture', handleLeavePip)
     el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
@@ -2981,7 +2982,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
       try { localRef.current.webkitSetPresentationMode('inline') } catch { /* ignore */ }
     }
     setNativePip(false)
-    setMinimized(false)
+    setViewMode('full')
   }
 
   // IMPORTANT: Call requestPictureInPicture synchronously inside the click handler
@@ -3003,15 +3004,15 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
         const result = target.requestPictureInPicture()
         if (result && typeof result.then === 'function') {
           result
-            .then(() => { setNativePip(true); setMinimized(true) })
-            .catch(() => { setMinimized(true) })
+            .then(() => { setNativePip(true); setViewMode('bar') })
+            .catch(() => { setViewMode('pip-video') })
         } else {
           setNativePip(true)
-          setMinimized(true)
+          setViewMode('bar')
         }
         return
       } catch {
-        setMinimized(true)
+        setViewMode('pip-video')
         return
       }
     }
@@ -3019,11 +3020,11 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
       try {
         target.webkitSetPresentationMode('picture-in-picture')
         setNativePip(true)
-        setMinimized(true)
+        setViewMode('bar')
         return
       } catch { /* fall back to in-app floating video PiP */ }
     }
-    setMinimized(true)
+    setViewMode('pip-video')
   }
 
   const startDrag = (event) => {
@@ -3103,19 +3104,31 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   return (
     <>
       {isMiniPill && (
-        <div className="call-mini-pip card" role="region" aria-label="Minimized call">
-          <button type="button" className="call-mini-expand" onClick={expandCall}>
-            <Avatar profile={call.person} size="small" />
-            <div>
-              <strong>{nameOf(call.person)}</strong>
-              <small>{nativePip ? 'PiP active' : call.mode === 'video' ? 'Video' : 'Audio'} · {statusText}</small>
-            </div>
+        <div className="call-top-banner" role="region" aria-label="Ongoing call bar">
+          <button
+            type="button"
+            className={`call-banner-circle${call.muted ? ' is-muted' : ''}`}
+            aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'}
+            onClick={() => onToggleTrack('audio')}
+          >
+            {call.muted ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
-          <button type="button" className="icon-btn tiny" aria-label="Expand call" title="Expand call" onClick={expandCall}>
-            <Maximize2 size={15} />
+          <button
+            type="button"
+            className={`call-banner-center${call.connectionState === 'connected' ? ' is-live' : ''}`}
+            aria-label="Return to call"
+            onClick={expandCall}
+          >
+            <Phone size={15} className="call-banner-phone" />
+            <span>{call.connectionState === 'connected' ? formatDuration(elapsed) : call.incoming ? 'Incoming' : 'Calling'}</span>
           </button>
-          <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
-            <PhoneOff size={15} />
+          <button
+            type="button"
+            className="call-banner-circle is-end"
+            aria-label="End call"
+            onClick={onEnd}
+          >
+            <PhoneOff size={18} />
           </button>
         </div>
       )}
@@ -3236,7 +3249,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
                 className="call-hud-btn"
                 aria-label="Minimize call"
                 title="Minimize call"
-                onClick={() => setMinimized(true)}
+                onClick={() => setViewMode('bar')}
               >
                 <Minimize2 size={18} />
               </button>
