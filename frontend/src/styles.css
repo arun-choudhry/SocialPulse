@@ -779,20 +779,20 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
     overflow: hidden;
     background: linear-gradient(
       180deg,
-      rgba(22, 20, 28, 0.28) 0%,
-      rgba(14, 12, 20, 0.18) 50%,
-      rgba(18, 16, 26, 0.30) 100%
+      rgba(20, 18, 26, 0.14) 0%,
+      rgba(12, 10, 18, 0.08) 50%,
+      rgba(16, 14, 24, 0.16) 100%
     );
-    backdrop-filter: blur(20px) saturate(210%) brightness(1.04);
-    -webkit-backdrop-filter: blur(20px) saturate(210%) brightness(1.04);
-    border: 1px solid rgba(255, 255, 255, 0.42);
+    backdrop-filter: blur(10px) saturate(180%);
+    -webkit-backdrop-filter: blur(10px) saturate(180%);
+    border: 1px solid rgba(255, 255, 255, 0.48);
     box-shadow:
-      0 14px 36px rgba(0, 0, 0, 0.22),
-      0 2px 8px rgba(0, 0, 0, 0.12),
-      inset 0 1.5px 1px rgba(255, 255, 255, 0.62),
-      inset 0 -1.5px 2px rgba(255, 255, 255, 0.18),
-      inset 1px 0 1px rgba(255, 255, 255, 0.24),
-      inset -1px 0 1px rgba(255, 255, 255, 0.16);
+      0 10px 28px rgba(0, 0, 0, 0.14),
+      0 2px 6px rgba(0, 0, 0, 0.08),
+      inset 0 1.5px 1px rgba(255, 255, 255, 0.72),
+      inset 0 -1.5px 2px rgba(255, 255, 255, 0.22),
+      inset 1px 0 1px rgba(255, 255, 255, 0.28),
+      inset -1px 0 1px rgba(255, 255, 255, 0.18);
   }
   .mobile-pill-nav::before {
     content: '';
@@ -802,10 +802,10 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
     pointer-events: none;
     background: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.26) 0%,
-      rgba(255, 255, 255, 0.04) 42%,
-      transparent 60%,
-      rgba(255, 255, 255, 0.1) 100%
+      rgba(255, 255, 255, 0.18) 0%,
+      rgba(255, 255, 255, 0.02) 40%,
+      transparent 62%,
+      rgba(255, 255, 255, 0.07) 100%
     );
   }
   .mobile-pill-item {
@@ -817,8 +817,8 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
     border: 1px solid transparent;
     border-radius: 999px;
     background: transparent;
-    color: rgba(255, 255, 255, 0.95);
-    filter: drop-shadow(0 1px 2.5px rgba(0, 0, 0, 0.42));
+    color: rgba(255, 255, 255, 0.96);
+    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
     display: grid;
     place-items: center;
     transition: background 0.28s cubic-bezier(0.22, 1, 0.36, 1),
@@ -833,14 +833,14 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   .mobile-pill-item.active {
     background: linear-gradient(
       180deg,
-      rgba(255, 255, 255, 0.30) 0%,
-      rgba(255, 255, 255, 0.14) 100%
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.08) 100%
     );
-    border-color: rgba(255, 255, 255, 0.38);
+    border-color: rgba(255, 255, 255, 0.42);
     box-shadow:
-      0 4px 14px rgba(0, 0, 0, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.56),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+      0 3px 12px rgba(0, 0, 0, 0.16),
+      inset 0 1px 0 rgba(255, 255, 255, 0.65),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.16);
     color: #ffffff;
   }
   .mobile-pill-icon-wrap {
