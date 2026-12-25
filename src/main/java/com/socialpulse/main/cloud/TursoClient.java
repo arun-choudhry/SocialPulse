@@ -85,6 +85,9 @@ public class TursoClient {
             JsonNode first = results.get(0);
             if ("error".equals(first.path("type").asText())) {
                 String message = first.path("error").path("message").asText("Database request failed.");
+                if (message.toLowerCase().contains("unique constraint")) {
+                    throw new TursoConstraintException(message);
+                }
                 throw new TursoUnavailableException(message);
             }
             JsonNode result = first.path("response").path("result");
@@ -143,5 +146,9 @@ public class TursoClient {
 
     public static class TursoUnavailableException extends RuntimeException {
         public TursoUnavailableException(String message) { super(message); }
+    }
+
+    public static class TursoConstraintException extends TursoUnavailableException {
+        public TursoConstraintException(String message) { super(message); }
     }
 }

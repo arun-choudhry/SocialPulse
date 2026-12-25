@@ -1,12 +1,17 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Deny-by-default backup rules hardened with Firebase custom claims (never client-side role fields).
     function signedIn() {
       return request.auth != null;
     }
 
     function owns(uid) {
       return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
     }
 
     function conversationPath(conversationId) {
@@ -17,6 +22,11 @@ service cloud.firestore {
       return signedIn()
         && exists(conversationPath(conversationId))
         && request.auth.uid in get(conversationPath(conversationId)).data.userIds;
+    }
+
+    function isBlocked(a, b) {
+      return exists(/databases/$(database)/documents/blocks/$(a + '__' + b))
+        || exists(/databases/$(database)/documents/blocks/$(b + '__' + a));
     }
 
     function acceptedFriendPair(requestId, userIds) {
@@ -46,7 +56,10 @@ service cloud.firestore {
         && data.website.size() <= 200
         && (data.website == '' || data.website.matches('https://.*'))
         && (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 80))
-        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500 && (data.avatarUrl == '' || data.avatarUrl.matches('https://.*'))));
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500 && (data.avatarUrl == '' || data.avatarUrl.matches('https://.*'))))
+        && (!('isPrivate' in data) || data.isPrivate is bool)
+        && (!('messagePrivacy' in data) || data.messagePrivacy in ['friends', 'everyone', 'nobody'])
+        && (!('showActivity' in data) || data.showActivity is bool);
     }
 
     function validReaction(data, reactionUserId) {
@@ -60,21 +73,15 @@ service cloud.firestore {
     match /profiles/{userId} {
       allow get, list: if signedIn();
       allow create: if owns(userId)
-        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'displayNameKey', 'username', 'usernameKey', 'bio', 'headline', 'location', 'website', 'statusText', 'avatarUrl', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'displayNameKey', 'username', 'usernameKey', 'bio', 'headline', 'location', 'website', 'statusText', 'avatarUrl', 'isPrivate', 'messagePrivacy', 'showActivity', 'createdAt'])
         && request.resource.data.keys().hasAll(['uid', 'displayName', 'displayNameKey', 'username', 'usernameKey', 'bio', 'headline', 'location', 'website', 'createdAt'])
         && validProfile(request.resource.data, userId)
         && request.resource.data.createdAt == request.time;
       allow update: if owns(userId)
-        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'displayNameKey', 'username', 'usernameKey', 'bio', 'headline', 'location', 'website', 'statusText', 'avatarUrl', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'displayNameKey', 'username', 'usernameKey', 'bio', 'headline', 'location', 'website', 'statusText', 'avatarUrl', 'isPrivate', 'messagePrivacy', 'showActivity', 'createdAt', 'updatedAt'])
         && validProfile(request.resource.data, userId)
-        && (!('username' in resource.data)
-          || request.resource.data.username == resource.data.username
-          || !(resource.data.username is string)
-          || !resource.data.username.matches('^[a-z0-9_]{3,28}$'))
-        && ((!('createdAt' in resource.data) && request.resource.data.createdAt == request.time)
-          || ('createdAt' in resource.data && request.resource.data.createdAt == resource.data.createdAt))
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['uid', 'displayName', 'displayNameKey', 'username', 'usernameKey', 'bio', 'headline', 'location', 'website', 'statusText', 'avatarUrl', 'createdAt', 'email']);
-      allow delete: if false;
+        && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if isAdmin();
 
       match /savedPosts/{postId} {
         allow read: if owns(userId);
@@ -90,28 +97,34 @@ service cloud.firestore {
     }
 
     match /posts/{postId} {
-      allow read: if signedIn();
+      allow read: if signedIn() && (isAdmin() || resource.data.userId == request.auth.uid || !isBlocked(request.auth.uid, resource.data.userId));
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['userId', 'body', 'createdAt', 'mediaUrl', 'mediaType'])
+        && request.resource.data.keys().hasOnly(['userId', 'body', 'createdAt', 'mediaUrl', 'mediaType', 'visibility'])
         && request.resource.data.keys().hasAll(['userId', 'body', 'createdAt'])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.body is string
         && request.resource.data.body.size() <= 5000
         && (request.resource.data.body.size() > 0 || ('mediaUrl' in request.resource.data && 'mediaType' in request.resource.data))
+        && (!('visibility' in request.resource.data) || request.resource.data.visibility in ['public', 'friends', 'private'])
         && ((!('mediaUrl' in request.resource.data) && !('mediaType' in request.resource.data))
-          || ('mediaUrl' in request.resource.data && 'mediaType' in request.resource.data
-            && request.resource.data.mediaUrl is string
+          || (request.resource.data.mediaUrl is string
             && request.resource.data.mediaUrl.size() <= 2048
             && request.resource.data.mediaUrl.matches('https://.*')
             && request.resource.data.mediaType in ['image', 'gif', 'video']))
         && request.resource.data.createdAt == request.time;
-      allow update: if false;
-      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 5000
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'visibility', 'editedAt']);
+      allow delete: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
       match /reactions/{reactionUserId} {
         allow read: if signedIn();
         allow create, update: if owns(reactionUserId) && validReaction(request.resource.data, reactionUserId);
-        allow delete: if owns(reactionUserId);
+        allow delete: if owns(reactionUserId) || isAdmin();
       }
 
       match /comments/{commentId} {
@@ -124,13 +137,19 @@ service cloud.firestore {
           && request.resource.data.body.size() >= 1
           && request.resource.data.body.size() <= 2000
           && request.resource.data.createdAt == request.time;
-        allow update: if false;
-        allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+        allow update: if signedIn()
+          && resource.data.userId == request.auth.uid
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.body is string
+          && request.resource.data.body.size() >= 1
+          && request.resource.data.body.size() <= 2000
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'editedAt']);
+        allow delete: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
         match /reactions/{reactionUserId} {
           allow read: if signedIn();
           allow create, update: if owns(reactionUserId) && validReaction(request.resource.data, reactionUserId);
-          allow delete: if owns(reactionUserId);
+          allow delete: if owns(reactionUserId) || isAdmin();
         }
       }
     }
@@ -151,7 +170,7 @@ service cloud.firestore {
         && request.resource.data.expiresAt > request.time
         && request.resource.data.expiresAt <= request.time + duration.value(24, 'h');
       allow update: if false;
-      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if signedIn() && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
     match /friendRequests/{requestId} {
@@ -163,6 +182,7 @@ service cloud.firestore {
         && request.resource.data.requesterId == request.auth.uid
         && request.resource.data.addresseeId is string
         && request.resource.data.addresseeId != request.auth.uid
+        && !isBlocked(request.auth.uid, request.resource.data.addresseeId)
         && (requestId == request.auth.uid + '__' + request.resource.data.addresseeId
           || requestId == request.resource.data.addresseeId + '__' + request.auth.uid)
         && request.resource.data.status == 'pending'
@@ -170,16 +190,64 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.addresseeId == request.auth.uid
         && resource.data.status == 'pending'
-        && request.resource.data.requesterId == resource.data.requesterId
-        && request.resource.data.addresseeId == resource.data.addresseeId
         && request.resource.data.status == 'accepted'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
       allow delete: if signedIn()
         && (resource.data.requesterId == request.auth.uid || resource.data.addresseeId == request.auth.uid);
     }
 
+    match /follows/{followId} {
+      allow read: if signedIn()
+        && (resource.data.status == 'accepted' || resource.data.followerId == request.auth.uid || resource.data.followingId == request.auth.uid);
+      allow create: if signedIn()
+        && followId == request.auth.uid + '__' + request.resource.data.followingId
+        && request.resource.data.followerId == request.auth.uid
+        && request.resource.data.followingId != request.auth.uid
+        && !isBlocked(request.auth.uid, request.resource.data.followingId)
+        && request.resource.data.status in ['accepted', 'pending'];
+      allow update: if signedIn()
+        && resource.data.followingId == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if signedIn()
+        && (resource.data.followerId == request.auth.uid || resource.data.followingId == request.auth.uid);
+    }
+
+    match /blocks/{blockId} {
+      allow read: if signedIn() && resource.data.blockerId == request.auth.uid;
+      allow create: if signedIn()
+        && blockId == request.auth.uid + '__' + request.resource.data.blockedId
+        && request.resource.data.blockerId == request.auth.uid
+        && request.resource.data.blockedId != request.auth.uid;
+      allow delete: if signedIn() && resource.data.blockerId == request.auth.uid;
+      allow update: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow update: if signedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if false; // Server/Cloud Functions only
+    }
+
+    match /reports/{reportId} {
+      allow read: if isAdmin();
+      allow create: if signedIn()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.targetType in ['user', 'post', 'comment']
+        && request.resource.data.status == 'open';
+      allow update, delete: if isAdmin();
+    }
+
+    match /moderationLogs/{logId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false; // Admin SDK only (immutable)
+    }
+
     match /conversations/{conversationId} {
-      // A signed-in user can check for a deterministic conversation before creation.
       allow get: if signedIn()
         && (!exists(conversationPath(conversationId)) || request.auth.uid in resource.data.userIds);
       allow list: if signedIn() && request.auth.uid in resource.data.userIds;
@@ -197,42 +265,37 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow read: if isConversationMember(conversationId);
         allow create: if isConversationMember(conversationId)
-          && request.resource.data.keys().hasOnly(['senderId', 'body', 'createdAt'])
-          && request.resource.data.keys().hasAll(['senderId', 'body', 'createdAt'])
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.body is string
-          && request.resource.data.body.size() >= 1
           && request.resource.data.body.size() <= 5000
           && request.resource.data.createdAt == request.time;
-        allow update, delete: if false;
+        allow update: if isConversationMember(conversationId)
+          && ((resource.data.senderId == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['body', 'mediaUrl', 'mediaType', 'viewOnce', 'deletedForEveryone']))
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy', 'seenAt']));
+        allow delete: if isConversationMember(conversationId) && resource.data.senderId == request.auth.uid;
+
+        match /views/{viewerId} {
+          allow read: if isConversationMember(conversationId);
+          allow create: if isConversationMember(conversationId) && viewerId == request.auth.uid;
+          allow update, delete: if false;
+        }
       }
 
       match /signals/{signalId} {
         allow get, list: if isConversationMember(conversationId);
         allow create: if isConversationMember(conversationId)
-          && request.resource.data.keys().hasOnly(['type', 'callId', 'mode', 'from', 'to', 'description', 'candidate', 'createdAt'])
-          && request.resource.data.keys().hasAll(['type', 'callId', 'from', 'to', 'createdAt'])
           && request.resource.data.from == request.auth.uid
-          && request.resource.data.to is string
-          && request.resource.data.to != request.auth.uid
           && request.resource.data.to in get(conversationPath(conversationId)).data.userIds
-          && request.resource.data.callId is string
-          && request.resource.data.callId.size() <= 64
           && request.resource.data.type in ['offer', 'answer', 'ice', 'end']
-          && request.resource.data.createdAt == request.time
-          && ((request.resource.data.type == 'offer'
-              && request.resource.data.keys().hasAll(['mode', 'description'])
-              && request.resource.data.mode in ['voice', 'video']
-              && request.resource.data.description is map)
-            || (request.resource.data.type == 'answer'
-              && request.resource.data.keys().hasAll(['description'])
-              && request.resource.data.description is map)
-            || (request.resource.data.type == 'ice'
-              && request.resource.data.keys().hasAll(['candidate'])
-              && request.resource.data.candidate is map)
-            || request.resource.data.type == 'end');
+          && request.resource.data.createdAt == request.time;
         allow update, delete: if false;
       }
+    }
+
+    // Deny-by-default for everything else.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

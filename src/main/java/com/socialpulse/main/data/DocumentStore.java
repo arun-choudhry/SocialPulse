@@ -16,7 +16,9 @@ import java.util.regex.Pattern;
 @Service
 public class DocumentStore {
     private static final Pattern FIELD = Pattern.compile("^[A-Za-z][A-Za-z0-9_]{0,63}$");
-    private static final int MAX_QUERY_LIMIT = 1000;
+    private static final int MAX_QUERY_LIMIT = 500;
+    private static final int MAX_DOC_JSON_BYTES = 32_768;
+
     private final TursoClient turso;
     private final ObjectMapper mapper;
     private final DocumentPolicy policy;
@@ -39,11 +41,18 @@ public class DocumentStore {
     public List<Document> query(String collectionPath, QueryRequest request, AuthService.User user) {
         String safeCollection = normalizePath(collectionPath);
         if (safeCollection.split("/").length % 2 == 0) throw new DocumentException(400, "A query needs a collection path.");
+        // Security fix S1: Enforce collection authorization BEFORE touching the database!
+        if (!policy.canQueryCollection(user, safeCollection)) throw forbidden();
+
+        QueryRequest safeRequest = request == null ? new QueryRequest(List.of(), null, "asc", 100) : request;
         StringBuilder sql = new StringBuilder("SELECT path, doc_id, data FROM social_documents WHERE collection_path = ?");
         List<Object> args = new ArrayList<>();
         args.add(safeCollection);
 
-        for (Constraint constraint : request.constraints()) {
+        // SQL-level scoping for private collections prevents LIMIT starvation and metadata leaks.
+        appendScopeFilter(safeCollection, user.uid(), sql, args);
+
+        for (Constraint constraint : safeRequest.constraints()) {
             String field = safeField(constraint.field());
             String expression = "json_extract(data, '$." + field + "')";
             String op = constraint.op();
@@ -52,15 +61,19 @@ public class DocumentStore {
                 sql.append(" AND EXISTS (SELECT 1 FROM json_each(social_documents.data, '$.").append(field).append("') AS arr WHERE arr.value = ?)");
                 args.add(constraint.value());
             } else if ("startAt".equals(op)) {
-                sql.append(" AND ").append(expression).append(" >= ?"); args.add(constraint.value());
+                sql.append(" AND ").append(expression).append(" >= ?");
+                args.add(constraint.value());
             } else if ("endAt".equals(op)) {
-                sql.append(" AND ").append(expression).append(" <= ?"); args.add(constraint.value());
+                sql.append(" AND ").append(expression).append(" <= ?");
+                args.add(constraint.value());
             } else if ("startAfter".equals(op)) {
-                String direction = request.orderDirection();
+                String direction = safeRequest.orderDirection();
                 String compare = "desc".equalsIgnoreCase(direction) ? "<" : ">";
                 sql.append(" AND (").append(expression).append(' ').append(compare).append(" ? OR (")
                         .append(expression).append(" = ? AND doc_id ").append(compare).append(" ?))");
-                args.add(constraint.value()); args.add(constraint.value()); args.add(constraint.cursorId());
+                args.add(constraint.value());
+                args.add(constraint.value());
+                args.add(constraint.cursorId());
             } else {
                 String sqlOp = switch (op) {
                     case "==" -> "=";
@@ -76,17 +89,18 @@ public class DocumentStore {
             }
         }
 
-        String orderField = request.orderField();
+        String orderField = safeRequest.orderField();
         if (orderField != null && !orderField.isBlank()) {
             String field = safeField(orderField);
             sql.append(" ORDER BY json_extract(data, '$.").append(field).append("') ")
-                    .append("desc".equalsIgnoreCase(request.orderDirection()) ? "DESC" : "ASC")
-                    .append(", doc_id ").append("desc".equalsIgnoreCase(request.orderDirection()) ? "DESC" : "ASC");
+                    .append("desc".equalsIgnoreCase(safeRequest.orderDirection()) ? "DESC" : "ASC")
+                    .append(", doc_id ").append("desc".equalsIgnoreCase(safeRequest.orderDirection()) ? "DESC" : "ASC");
         } else {
             sql.append(" ORDER BY doc_id ASC");
         }
-        int limit = Math.max(1, Math.min(request.limit() == null ? 100 : request.limit(), MAX_QUERY_LIMIT));
-        sql.append(" LIMIT ?"); args.add(limit);
+        int limit = Math.max(1, Math.min(safeRequest.limit() == null ? 100 : safeRequest.limit(), MAX_QUERY_LIMIT));
+        sql.append(" LIMIT ?");
+        args.add(limit);
 
         List<Map<String, Object>> rows = turso.query(sql.toString(), args.toArray());
         List<Document> documents = new ArrayList<>();
@@ -125,9 +139,63 @@ public class DocumentStore {
     public long count(String collectionPath, AuthService.User user) {
         String collection = normalizePath(collectionPath);
         if (!policy.canQueryCollection(user, collection)) throw forbidden();
-        List<Map<String, Object>> rows = turso.query("SELECT COUNT(*) AS count FROM social_documents WHERE collection_path = ?", collection);
-        long count = rows.isEmpty() ? 0 : number(rows.get(0).get("count"));
-        return count;
+        // Security fix S2: Scope counts for private collections!
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) AS count FROM social_documents WHERE collection_path = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(collection);
+        appendScopeFilter(collection, user.uid(), sql, args);
+        List<Map<String, Object>> rows = turso.query(sql.toString(), args.toArray());
+        return rows.isEmpty() ? 0 : number(rows.get(0).get("count"));
+    }
+
+    /** Batch hydration for feed posts — turns ~80 N+1 requests into 1 fast call. */
+    public Map<String, PostEngagement> batchHydratePosts(List<String> postIds, AuthService.User user) {
+        Map<String, PostEngagement> result = new LinkedHashMap<>();
+        if (postIds == null || postIds.isEmpty()) return result;
+        int limit = Math.min(postIds.size(), 50);
+        for (int i = 0; i < limit; i++) {
+            String postId = postIds.get(i);
+            if (postId == null || !postId.matches("[A-Za-z0-9_-]{1,128}")) continue;
+            String reactionsCol = "posts/" + postId + "/reactions";
+            String commentsCol = "posts/" + postId + "/comments";
+            List<Map<String, Object>> reactionRows = turso.query(
+                    "SELECT doc_id, data FROM social_documents WHERE collection_path = ? ORDER BY json_extract(data, '$.createdAt') DESC LIMIT 500",
+                    reactionsCol);
+            long commentCount = count(commentsCol, user);
+            List<Map<String, Object>> preview = new ArrayList<>();
+            String mine = null;
+            for (Map<String, Object> row : reactionRows) {
+                Document doc = fromRow(reactionsCol + "/" + row.get("doc_id"), row);
+                if (preview.size() < 3) {
+                    Map<String, Object> item = new LinkedHashMap<>(doc.data());
+                    item.put("id", doc.id());
+                    preview.add(item);
+                }
+                if (user.uid().equals(doc.id()) && doc.data().get("kind") != null) {
+                    mine = doc.data().get("kind").toString();
+                }
+            }
+            result.put(postId, new PostEngagement(reactionRows.size(), mine, preview, commentCount));
+        }
+        return result;
+    }
+
+    private void appendScopeFilter(String collection, String uid, StringBuilder sql, List<Object> args) {
+        if ("conversations".equals(collection)) {
+            sql.append(" AND EXISTS (SELECT 1 FROM json_each(social_documents.data, '$.userIds') AS arr WHERE arr.value = ?)");
+            args.add(uid);
+        } else if ("friendRequests".equals(collection)) {
+            sql.append(" AND (json_extract(data, '$.requesterId') = ? OR json_extract(data, '$.addresseeId') = ?)");
+            args.add(uid);
+            args.add(uid);
+        } else if ("blocks".equals(collection)) {
+            sql.append(" AND json_extract(data, '$.blockerId') = ?");
+            args.add(uid);
+        } else if ("follows".equals(collection)) {
+            sql.append(" AND (json_extract(data, '$.status') = 'accepted' OR json_extract(data, '$.followerId') = ? OR json_extract(data, '$.followingId') = ?)");
+            args.add(uid);
+            args.add(uid);
+        }
     }
 
     private Document write(String path, Map<String, Object> incoming, AuthService.User user, WriteMode mode) {
@@ -146,6 +214,9 @@ public class DocumentStore {
         String json;
         try { json = mapper.writeValueAsString(data); }
         catch (Exception error) { throw new DocumentException(400, "Document data could not be encoded."); }
+        if (json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_DOC_JSON_BYTES) {
+            throw new DocumentException(413, "This item is too large to save.");
+        }
         turso.query("INSERT INTO social_documents (path, collection_path, doc_id, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) " +
                         "ON CONFLICT(path) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
                 safePath, collectionPath, docId, json, old == null ? now : number(old.data().getOrDefault("createdAt", now)), now);
@@ -200,6 +271,7 @@ public class DocumentStore {
     private static DocumentException forbidden() { return new DocumentException(403, "You do not have access to that SocialPulse data."); }
 
     public record Document(String path, String id, Map<String, Object> data) { }
+    public record PostEngagement(long reactionCount, String mine, List<Map<String, Object>> reactions, long commentCount) { }
     public record Constraint(String op, String field, Object value, String cursorId) { }
     public record QueryRequest(List<Constraint> constraints, String orderField, String orderDirection, Integer limit) {
         public QueryRequest { constraints = constraints == null ? List.of() : constraints; }

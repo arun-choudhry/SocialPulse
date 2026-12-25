@@ -1,0 +1,49 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function owns(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+    }
+
+    function isMedia() {
+      return isImage() || request.resource.contentType.matches('video/(mp4|webm)');
+    }
+
+    match /socialpulse/avatars/{uid}/{fileId} {
+      allow read: if signedIn();
+      allow write: if owns(uid) && isImage() && request.resource.size <= 8 * 1024 * 1024;
+      allow delete: if owns(uid);
+    }
+
+    match /socialpulse/posts/{uid}/{fileId} {
+      allow read: if signedIn();
+      allow write: if owns(uid) && isMedia() && request.resource.size <= 60 * 1024 * 1024;
+      allow delete: if owns(uid) || (signedIn() && request.auth.token.admin == true);
+    }
+
+    match /socialpulse/stories/{uid}/{fileId} {
+      allow read: if signedIn();
+      allow write: if owns(uid) && isMedia() && request.resource.size <= 60 * 1024 * 1024;
+      allow delete: if owns(uid) || (signedIn() && request.auth.token.admin == true);
+    }
+
+    match /socialpulse/messages/{uid}/{fileId} {
+      allow read: if signedIn();
+      allow write: if owns(uid) && isImage() && request.resource.size <= 8 * 1024 * 1024;
+      allow delete: if owns(uid);
+    }
+
+    // Deny-by-default for everything else.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
