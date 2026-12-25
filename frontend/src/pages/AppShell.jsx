@@ -82,6 +82,14 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [reportTarget, setReportTarget] = useState(null)
   const [confirmState, setConfirmState] = useState(null)
+  const [pillSliding, setPillSliding] = useState(false)
+  const pillIndex = Math.max(0, ['Feed', 'Reels', 'Messages', 'Search', 'Profile'].indexOf(page))
+
+  useEffect(() => {
+    setPillSliding(true)
+    const timer = window.setTimeout(() => setPillSliding(false), 520)
+    return () => window.clearTimeout(timer)
+  }, [pillIndex])
 
   const feedCursorRef = useRef(null)
   const commentCursorsRef = useRef(new Map())
@@ -1353,9 +1361,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       <nav
         className="mobile-pill-nav"
         aria-label="Mobile navigation"
-        style={{ '--active-index': Math.max(0, ['Feed', 'Reels', 'Messages', 'Search', 'Profile'].indexOf(page)) }}
+        style={{ '--active-index': pillIndex }}
       >
-        <span className="mobile-pill-thumb" aria-hidden="true" />
+        <span className={`mobile-pill-thumb${pillSliding ? ' is-sliding' : ''}`} aria-hidden="true">
+          <span className="mobile-pill-thumb-inner" />
+        </span>
         <button
           type="button"
           className={`mobile-pill-item${page === 'Feed' ? ' active' : ''}`}
