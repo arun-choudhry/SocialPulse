@@ -1313,6 +1313,79 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
         onCancel={() => setConfirmState(null)}
         onConfirm={() => confirmState?.onConfirm?.()}
       />
+
+      {/* Floating glassmorphic mobile bottom navigation bar */}
+      <nav className="mobile-pill-nav" aria-label="Mobile navigation">
+        <button
+          type="button"
+          className={`mobile-pill-item${page === 'Feed' ? ' active' : ''}`}
+          aria-label="Home"
+          aria-current={page === 'Feed' ? 'page' : undefined}
+          onClick={() => onNavigate('/feed')}
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill={page === 'Feed' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            {page === 'Feed' ? (
+              <path d="M12.71 2.29a1 1 0 0 0-1.42 0l-8.5 8.5A1 1 0 0 0 3.5 12.5H4v7a2.5 2.5 0 0 0 2.5 2.5H9a1 1 0 0 0 1-1v-4.5a2 2 0 0 1 4 0V21a1 1 0 0 0 1 1h2.5a2.5 2.5 0 0 0 2.5-2.5v-7h.5a1 1 0 0 0 .71-1.71l-8.5-8.5Z" />
+            ) : (
+              <>
+                <path d="M3.5 10.75 12 3l8.5 7.75" />
+                <path d="M5.5 9.5V19a2 2 0 0 0 2 2H10v-5a2 2 0 0 1 4 0v5h2.5a2 2 0 0 0 2-2V9.5" />
+              </>
+            )}
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-pill-item${page === 'Reels' ? ' active' : ''}`}
+          aria-label="Reels"
+          aria-current={page === 'Reels' ? 'page' : undefined}
+          onClick={() => onNavigate('/reels')}
+        >
+          <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="5.5" />
+            <path d="M10 8.9v6.2a.5.5 0 0 0 .76.43l5.1-3.1a.5.5 0 0 0 0-.86l-5.1-3.1a.5.5 0 0 0-.76.43Z" fill={page === 'Reels' ? 'currentColor' : 'none'} />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-pill-item${page === 'Messages' ? ' active' : ''}`}
+          aria-label="Messages"
+          aria-current={page === 'Messages' ? 'page' : undefined}
+          onClick={() => onNavigate('/messages')}
+        >
+          <span className="mobile-pill-icon-wrap">
+            <Send size={22} strokeWidth={2.1} fill={page === 'Messages' ? 'currentColor' : 'none'} />
+            {totalUnreadMessages > 0 && <i className="mobile-pill-dot" aria-label={`${totalUnreadMessages} unread messages`} />}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-pill-item${page === 'Search' ? ' active' : ''}`}
+          aria-label="Search"
+          aria-current={page === 'Search' ? 'page' : undefined}
+          onClick={() => onNavigate('/search')}
+        >
+          <Search size={23} strokeWidth={page === 'Search' ? 2.6 : 2.1} />
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-pill-item mobile-pill-avatar-btn${page === 'Profile' ? ' active' : ''}`}
+          aria-label="Profile"
+          aria-current={page === 'Profile' ? 'page' : undefined}
+          onClick={() => onNavigate('/profile')}
+        >
+          <span className="mobile-pill-icon-wrap">
+            <Avatar profile={profile} size="small" />
+            {(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0 && (
+              <i className="mobile-pill-dot" aria-label="New notifications" />
+            )}
+          </span>
+        </button>
+      </nav>
     </div>
   )
 }
