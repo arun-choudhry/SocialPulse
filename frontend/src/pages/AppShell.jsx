@@ -1350,7 +1350,12 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       />
 
       {/* Floating glassmorphic mobile bottom navigation bar */}
-      <nav className="mobile-pill-nav" aria-label="Mobile navigation">
+      <nav
+        className="mobile-pill-nav"
+        aria-label="Mobile navigation"
+        style={{ '--active-index': Math.max(0, ['Feed', 'Reels', 'Messages', 'Search', 'Profile'].indexOf(page)) }}
+      >
+        <span className="mobile-pill-thumb" aria-hidden="true" />
         <button
           type="button"
           className={`mobile-pill-item${page === 'Feed' ? ' active' : ''}`}

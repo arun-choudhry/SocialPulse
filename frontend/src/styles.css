@@ -774,7 +774,7 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     align-items: center;
-    gap: 2px;
+    gap: 0;
     border-radius: 999px;
     overflow: hidden;
     background: linear-gradient(
@@ -808,6 +808,38 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
       rgba(255, 255, 255, 0.07) 100%
     );
   }
+  @keyframes liquid-float {
+    0%, 100% {
+      transform: translateX(calc(var(--active-index, 0) * 100%)) scale(1, 1);
+    }
+    50% {
+      transform: translateX(calc(var(--active-index, 0) * 100%)) translateY(-0.8px) scale(1.02, 0.985);
+    }
+  }
+  .mobile-pill-thumb {
+    position: absolute;
+    top: 5px;
+    left: 5px;
+    bottom: 5px;
+    width: calc((100% - 10px) / 5);
+    border-radius: 999px;
+    pointer-events: none;
+    z-index: 0;
+    background: linear-gradient(
+      180deg,
+      rgba(22, 20, 30, 0.22) 0%,
+      rgba(16, 14, 24, 0.30) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.34);
+    box-shadow:
+      0 3px 10px rgba(0, 0, 0, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.45),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+    transform: translateX(calc(var(--active-index, 0) * 100%));
+    transition: transform 0.52s cubic-bezier(0.34, 1.38, 0.64, 1);
+    animation: liquid-float 4.2s ease-in-out infinite;
+    will-change: transform;
+  }
   .mobile-pill-item {
     position: relative;
     z-index: 1;
@@ -818,30 +850,21 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
     border-radius: 999px;
     background: transparent;
     color: rgba(255, 255, 255, 0.96);
-    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.55));
+    filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.52));
     display: grid;
     place-items: center;
-    transition: background 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-                box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-                transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-                color 0.2s ease;
+    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.2s ease;
     -webkit-tap-highlight-color: transparent;
   }
   .mobile-pill-item:active {
-    transform: scale(0.91);
+    transform: scale(0.88);
   }
   .mobile-pill-item.active {
-    background: linear-gradient(
-      180deg,
-      rgba(18, 16, 26, 0.44) 0%,
-      rgba(12, 10, 18, 0.58) 100%
-    );
-    border-color: rgba(255, 255, 255, 0.28);
-    box-shadow:
-      0 3px 12px rgba(0, 0, 0, 0.22),
-      inset 0 1px 0 rgba(255, 255, 255, 0.34),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
     color: #ffffff;
+    transform: scale(1.06);
   }
   .mobile-pill-icon-wrap {
     position: relative;
