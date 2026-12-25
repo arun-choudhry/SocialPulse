@@ -23,6 +23,7 @@ import {
 } from '../lib/utils'
 import { Avatar, Brand, ConfirmModal, EmptyState, FeedSkeleton, useObjectUrl } from '../components/UI'
 import { ReportModal } from '../components/ReportModal'
+import { CameraCreateModal } from '../components/CameraCreateModal'
 
 function pageFromPath(pathname) {
   if (pathname.startsWith('/profile/')) return 'UserProfile'
@@ -82,6 +83,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [reportTarget, setReportTarget] = useState(null)
   const [confirmState, setConfirmState] = useState(null)
+  const [cameraOpen, setCameraOpen] = useState(false)
   const [pillSliding, setPillSliding] = useState(false)
   const pillIndex = Math.max(0, ['Feed', 'Reels', 'Messages', 'Search', 'Profile'].indexOf(page))
 
@@ -952,8 +954,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
             <button
               type="button"
               className="mobile-circle-btn"
-              aria-label="Create post"
-              onClick={() => document.getElementById('post-composer')?.focus()}
+              aria-label="Open camera to post or add story"
+              onClick={() => setCameraOpen(true)}
             >
               <Plus size={22} strokeWidth={2.2} />
             </button>
@@ -1362,6 +1364,36 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       )}
       {call && <CallModal key={call.callId} call={call} onAccept={acceptCall} onEnd={() => finishCall()} onToggleTrack={toggleCallTrack} version={callVersion} />}
       <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onSubmitted={(msg) => onFlash(msg)} />
+      <CameraCreateModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onError={(msg) => onFlash(msg, 'error')}
+        onAddStory={(file, caption) => createStory(file, caption)}
+        onPostPhoto={async (file, caption) => {
+          try {
+            if (file.type.startsWith('video/')) {
+              const duration = await videoDurationOf(file)
+              if (duration && duration > 90) throw new Error('Reels must be 90 seconds or shorter.')
+            }
+            const mediaType = mediaKindForFile(file)
+            const mediaUrl = await uploadCloudinaryFile(file, 'posts')
+            await addDoc(collection(db, 'posts'), {
+              userId: user.uid,
+              body: String(caption || '').trim(),
+              visibility: postVisibility,
+              mediaUrl,
+              mediaType,
+              createdAt: serverTimestamp(),
+            })
+            await loadData(false)
+            onFlash(mediaType === 'video' ? 'Your reel is live!' : 'Photo posted!')
+            return true
+          } catch (error) {
+            onFlash(friendlyError(error), 'error')
+            return false
+          }
+        }}
+      />
       <ConfirmModal
         open={Boolean(confirmState)}
         title={confirmState?.title || ''}
