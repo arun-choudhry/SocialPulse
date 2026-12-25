@@ -474,9 +474,24 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] })
     const remoteStream = new MediaStream()
     remoteStreamRef.current = remoteStream
-    pc.ontrack = (event) => { event.streams[0]?.getTracks().forEach((track) => remoteStream.addTrack(track)); setCall((c) => c ? { ...c, remoteStream } : c) }
+    pc.ontrack = (event) => {
+      event.streams[0]?.getTracks().forEach((track) => remoteStream.addTrack(track))
+      setCall((c) => c ? { ...c, remoteStream, ...(remoteStream.getTracks().length ? { answeredAt: c.answeredAt || Date.now() } : {}) } : c)
+    }
     pc.onicecandidate = (event) => { if (event.candidate) sendSignal(conversationId, { type: 'ice', callId, from: user.uid, to: otherUserId, candidate: event.candidate.toJSON() }).catch(() => {}) }
-    pc.onconnectionstatechange = () => setCall((c) => c ? { ...c, connectionState: pc.connectionState } : c)
+    pc.oniceconnectionstatechange = () => {
+      const ice = pc.iceConnectionState
+      if (ice === 'connected' || ice === 'completed') {
+        setCall((c) => c ? { ...c, connectionState: 'connected', answeredAt: c.answeredAt || Date.now() } : c)
+      } else if (ice === 'failed') {
+        setCall((c) => c ? { ...c, connectionState: 'failed' } : c)
+      }
+    }
+    pc.onconnectionstatechange = () => setCall((c) => c ? {
+      ...c,
+      connectionState: pc.connectionState,
+      ...(pc.connectionState === 'connected' ? { answeredAt: c.answeredAt || Date.now() } : {}),
+    } : c)
     peerRef.current = pc
     setCall((c) => c ? { ...c, mode, conversationId, otherUserId, localStream: localStreamRef.current, remoteStream } : c)
     return pc
@@ -523,6 +538,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
               targetPc.setRemoteDescription(payload.description).then(async () => {
                 for (const cand of [...(current.pendingIce || []), ...(pendingIceRef.current.get(payload.callId) || [])]) await targetPc.addIceCandidate(cand)
                 pendingIceRef.current.delete(payload.callId)
+                setCall((c) => c ? { ...c, answeredAt: c.answeredAt || Date.now(), connectionState: c.connectionState === 'calling' ? 'connecting' : c.connectionState } : c)
               }).catch(() => {})
             }
           } else if (payload.type === 'ice' && payload.candidate) {
@@ -917,7 +933,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: incoming.mode === 'video' })
       localStreamRef.current = stream
-      setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting' }))
+      setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting', answeredAt: c.answeredAt || Date.now() }))
       const pc = makePeer(incoming.conversationId, incoming.otherUserId, incoming.callId, incoming.mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       await pc.setRemoteDescription(incoming.offer)
@@ -2959,11 +2975,19 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     }
   }, [activeLocalStream, call.mode, version])
 
+  const isAnswered = !call.incoming && (Boolean(call.answeredAt) || call.connectionState === 'connected')
+
   useEffect(() => {
-    if (call.incoming) return undefined
-    const timer = window.setInterval(() => setElapsed((s) => s + 1), 1000)
+    if (!isAnswered) {
+      setElapsed(0)
+      return undefined
+    }
+    const startedAt = call.answeredAt || Date.now()
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)))
+    tick()
+    const timer = window.setInterval(tick, 1000)
     return () => window.clearInterval(timer)
-  }, [call.incoming])
+  }, [isAnswered, call.answeredAt])
 
   useEffect(() => {
     document.body.classList.toggle('has-call-banner', isMiniPill)
@@ -2971,9 +2995,10 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   }, [isMiniPill])
 
   const formatDuration = (sec) => {
-    const m = String(Math.floor(sec / 60)).padStart(2, '0')
+    const h = Math.floor(sec / 3600)
+    const m = String(Math.floor((sec % 3600) / 60)).padStart(2, '0')
     const s = String(sec % 60).padStart(2, '0')
-    return `${m}:${s}`
+    return h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`
   }
 
   const expandCall = () => {
@@ -3085,13 +3110,11 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
 
   const statusText = call.incoming
     ? 'Incoming'
-    : call.connectionState === 'connected'
+    : isAnswered
       ? formatDuration(elapsed)
       : call.connectionState === 'failed'
         ? 'Connection failed'
-        : elapsed > 0
-          ? `Calling · ${formatDuration(elapsed)}`
-          : 'Calling…'
+        : 'Calling…'
 
   const invitedIds = new Set([call.otherUserId, ...(call.participants || []).map((p) => p.id)])
   const invitableFriends = friends.filter((f) => nameOf(f).toLowerCase().includes(inviteQuery.toLowerCase()))
@@ -3120,12 +3143,12 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </button>
           <button
             type="button"
-            className={`call-banner-center${call.connectionState === 'connected' ? ' is-live' : ''}`}
+            className={`call-banner-center${isAnswered ? ' is-live' : ''}`}
             aria-label="Return to call"
             onClick={expandCall}
           >
             <Phone size={15} className="call-banner-phone" />
-            <span>{call.connectionState === 'connected' ? formatDuration(elapsed) : call.incoming ? 'Incoming' : 'Calling'}</span>
+            <span>{isAnswered ? formatDuration(elapsed) : call.incoming ? 'Incoming' : 'Calling'}</span>
           </button>
           <button
             type="button"
@@ -3220,7 +3243,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
               <div>
                 <strong>{nameOf(call.person)}</strong>
                 <small>
-                  <i className={call.connectionState === 'connected' ? 'live' : ''} />
+                  <i className={isAnswered ? 'live' : ''} />
                   {call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}
                   {call.sharingScreen ? ' · Sharing screen' : ''}
                 </small>
