@@ -1,6 +1,8 @@
 package com.socialpulse.main.mail;
 
 import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 /** Standard SMTP mailer for email verification and password reset links. */
 @Service
 public class EmailService {
+    private static final Logger log = LoggerFactory.getLogger(EmailService.class);
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
     private final String smtpHost;
     private final String smtpUsername;
@@ -90,6 +93,7 @@ public class EmailService {
             sender.send(message);
             return true;
         } catch (Exception error) {
+            log.warn("SMTP send failed ({}): {}", error.getClass().getSimpleName(), error.getMessage());
             return false;
         }
     }
