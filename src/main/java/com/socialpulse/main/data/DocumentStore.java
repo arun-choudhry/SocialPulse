@@ -224,6 +224,13 @@ public class DocumentStore {
         String[] segments = safePath.split("/");
         String docId = segments[segments.length - 1];
         String collectionPath = String.join("/", java.util.Arrays.copyOf(segments, segments.length - 1));
+        // Enforce unique usernames across all profiles (case-insensitive via usernameKey).
+        if (segments.length == 2 && "profiles".equals(segments[0])) {
+            String nextKey = data.get("usernameKey") == null ? "" : data.get("usernameKey").toString().trim().toLowerCase();
+            if (!nextKey.isBlank() && isUsernameTaken(nextKey, docId)) {
+                throw new DocumentException(409, "That username is already taken. Try another one.");
+            }
+        }
         long now = System.currentTimeMillis();
         String json;
         try { json = mapper.writeValueAsString(data); }
@@ -235,6 +242,15 @@ public class DocumentStore {
                         "ON CONFLICT(path) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
                 safePath, collectionPath, docId, json, old == null ? now : number(old.data().getOrDefault("createdAt", now)), now);
         return new Document(safePath, docId, data);
+    }
+
+    public boolean isUsernameTaken(String usernameKey, String excludeUid) {
+        if (usernameKey == null || usernameKey.isBlank()) return false;
+        String normalized = usernameKey.trim().toLowerCase();
+        List<Map<String, Object>> rows = turso.query(
+                "SELECT doc_id FROM social_documents WHERE collection_path = 'profiles' AND json_extract(data, '$.usernameKey') = ? AND doc_id <> ? LIMIT 1",
+                normalized, excludeUid == null ? "" : excludeUid);
+        return !rows.isEmpty();
     }
 
     private Document getWithoutReadCheck(String path) {

@@ -2079,6 +2079,8 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
   const [editingPostId, setEditingPostId] = useState(null)
   const [editingPostBody, setEditingPostBody] = useState('')
   const [name, setName] = useState(profile?.displayName || '')
+  const [username, setUsername] = useState(profile?.username || '')
+  const [usernameState, setUsernameState] = useState({ status: 'idle', message: '' })
   const [bio, setBio] = useState(profile?.bio || '')
   const [headline, setHeadline] = useState(profile?.headline || '')
   const [location, setLocation] = useState(profile?.location || '')
@@ -2087,19 +2089,58 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
   const [photoBusy, setPhotoBusy] = useState(false)
 
   useEffect(() => {
-    setName(profile?.displayName || ''); setBio(profile?.bio || ''); setHeadline(profile?.headline || '')
+    setName(profile?.displayName || ''); setUsername(profile?.username || ''); setBio(profile?.bio || ''); setHeadline(profile?.headline || '')
     setLocation(profile?.location || ''); setWebsite(profile?.website || ''); setStatus(profile?.statusText || '')
+    setUsernameState({ status: 'idle', message: '' })
   }, [profile])
+
+  useEffect(() => {
+    if (!editing) return undefined
+    const cleaned = username.trim().toLowerCase()
+    const current = (profile?.username || '').trim().toLowerCase()
+    if (!cleaned || cleaned === current) {
+      setUsernameState({ status: 'idle', message: '' })
+      return undefined
+    }
+    if (!/^[a-z0-9_]{3,28}$/.test(cleaned)) {
+      setUsernameState({ status: 'error', message: 'Use 3–28 lowercase letters, numbers, or underscores.' })
+      return undefined
+    }
+    let active = true
+    setUsernameState({ status: 'checking', message: 'Checking availability…' })
+    const timer = setTimeout(() => {
+      apiRequest(`/api/data/username-available?username=${encodeURIComponent(cleaned)}`)
+        .then((res) => {
+          if (!active) return
+          setUsernameState({
+            status: res.available ? 'available' : 'error',
+            message: res.reason || (res.available ? 'Username is available.' : 'That username is already taken.'),
+          })
+        })
+        .catch(() => { if (active) setUsernameState({ status: 'idle', message: '' }) })
+    }, 300)
+    return () => { active = false; clearTimeout(timer) }
+  }, [username, editing, profile?.username])
 
   const save = async (e) => {
     e.preventDefault()
     const cleanWeb = safeWebsiteValue(website)
     if (cleanWeb === null) { onFlash('Website must be a valid HTTPS link.', 'error'); return }
+    const cleanUsername = username.trim().toLowerCase()
+    if (!/^[a-z0-9_]{3,28}$/.test(cleanUsername)) {
+      onFlash('Username must be 3–28 lowercase letters, numbers, or underscores.', 'error')
+      return
+    }
+    if (usernameState.status === 'error') {
+      onFlash(usernameState.message || 'Choose a different username.', 'error')
+      return
+    }
     const cleanName = normalizeDisplayName(name)
     try {
       await updateProfile(user, { displayName: cleanName })
       await updateDoc(doc(db, 'profiles', user.uid), {
         displayName: cleanName, displayNameKey: cleanName.toLowerCase(),
+        username: cleanUsername, usernameKey: cleanUsername,
         bio: bio.trim(), headline: headline.trim(), location: location.trim(), website: cleanWeb, statusText: status.trim(),
         updatedAt: serverTimestamp(),
       })
@@ -2200,13 +2241,34 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
           <form className="stacked-form edit-profile-box" onSubmit={save}>
             <div className="form-grid-2">
               <label className="field"><span>Display name</span><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={80} /></label>
+              <label className="field">
+                <span>Username</span>
+                <div className="input-wrap">
+                  <span style={{ fontWeight: 700, color: 'var(--muted)' }}>@</span>
+                  <input
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 28))}
+                    required
+                    minLength={3}
+                    maxLength={28}
+                    pattern="[a-z0-9_]{3,28}"
+                    placeholder="your_username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                  />
+                </div>
+                {usernameState.message && (
+                  <small className={`username-hint ${usernameState.status}`}>{usernameState.message}</small>
+                )}
+              </label>
               <label className="field"><span>Note / Status</span><input value={status} onChange={(e) => setStatus(e.target.value)} maxLength={80} placeholder="What are you up to?" /></label>
               <label className="field"><span>Headline</span><input value={headline} onChange={(e) => setHeadline(e.target.value)} maxLength={120} /></label>
               <label className="field"><span>Location</span><input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={80} /></label>
+              <label className="field"><span>Website (HTTPS)</span><input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" /></label>
             </div>
             <label className="field"><span>Bio</span><textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={180} rows={3} /></label>
-            <label className="field"><span>Website (HTTPS)</span><input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" /></label>
-            <button type="submit" className="btn btn-primary">Save profile</button>
+            <button type="submit" className="btn btn-primary" disabled={usernameState.status === 'error' || usernameState.status === 'checking'}>Save profile</button>
           </form>
         )}
       </section>

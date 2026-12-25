@@ -106,6 +106,23 @@ public class DocumentController {
         return Map.of("count", store.count(collectionPath, user));
     }
 
+    @GetMapping("/username-available")
+    public Map<String, Object> usernameAvailable(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam String username) {
+        AuthService.User user = auth.currentUser(authorization);
+        checkRateLimit(user.uid(), "read", 240);
+        String normalized = username == null ? "" : username.trim().toLowerCase();
+        if (!normalized.matches("^[a-z0-9_]{3,28}$")) {
+            return Map.of("available", false, "normalized", normalized, "reason", "Use 3–28 lowercase letters, numbers, or underscores.");
+        }
+        boolean taken = store.isUsernameTaken(normalized, user.uid());
+        return Map.of(
+                "available", !taken,
+                "normalized", normalized,
+                "reason", taken ? "That username is already taken." : "Username is available.");
+    }
+
     private void checkRateLimit(String uid, String bucket, int maxPerMinute) {
         long now = System.currentTimeMillis();
         String key = uid + ":" + bucket;

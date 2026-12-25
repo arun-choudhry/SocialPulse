@@ -41,6 +41,31 @@ class DocumentStoreSecurityTest {
         assertTrue(turso.queries.get(1).contains("$.addresseeId"));
     }
 
+    @Test
+    void rejectsDuplicateUsernameOnProfileUpdate() {
+        TursoClient duplicateTurso = new TursoClient(new ObjectMapper(), "https://example.turso.io", "test-token") {
+            @Override
+            public List<Map<String, Object>> query(String sql, Object... args) {
+                if (sql.contains("json_extract(data, '$.usernameKey') = ?")) {
+                    return List.of(Map.of("doc_id", "bob"));
+                }
+                return List.of();
+            }
+        };
+        DocumentPolicy policy = new DocumentPolicy(duplicateTurso, new ObjectMapper());
+        DocumentStore store = new DocumentStore(duplicateTurso, new ObjectMapper(), policy);
+        AuthService.User alice = new AuthService.User("alice", "alice@example.com", "Alice", 1L, true, false, null, "user", 0, 1L);
+
+        DocumentStore.DocumentException ex = assertThrows(
+                DocumentStore.DocumentException.class,
+                () -> store.set("profiles/alice", Map.of(
+                        "uid", "alice", "displayName", "Alice", "displayNameKey", "alice",
+                        "username", "bob_official", "usernameKey", "bob_official",
+                        "bio", "", "headline", "", "location", "", "website", ""
+                ), false, alice));
+        assertEquals(409, ex.status());
+    }
+
     static class RecordingTurso extends TursoClient {
         final List<String> queries = new ArrayList<>();
 
