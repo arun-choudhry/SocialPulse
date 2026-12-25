@@ -637,7 +637,8 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .call-invite-search { width: 100%; padding: 8px 11px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.18); background: rgba(0,0,0,0.28); color: #fff; font-size: 13px; outline: 0; }
 .call-invite-list { display: grid; gap: 6px; max-height: 160px; overflow-y: auto; }
 .call-invite-row { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #fff; }
-.call-invite-row span { flex: 1; }
+.call-invite-row .avatar { flex: none; }
+.call-invite-row > span:not(.avatar) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-ctrl-btn { border: 0; background: transparent; color: rgba(255,255,255,0.92); display: grid; justify-items: center; gap: 5px; padding: 0; }
 .call-ctrl-btn small { font-size: 11px; font-weight: 500; }
 .call-ctrl-circle { width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,0.16); display: grid; place-items: center; transition: transform 0.14s, background 0.15s; }
