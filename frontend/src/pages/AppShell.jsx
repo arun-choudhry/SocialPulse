@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowRight, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
+  Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Download, Film, Flag, Globe, Home, Image, Info, Lock, LogOut, Menu,
   MessageCircle, Mic, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, Plus, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
@@ -10,7 +10,7 @@ import {
   changePassword, deleteAccount, requestEmailVerification, signOut, updateProfile,
 } from '../lib/auth'
 import {
-  addDoc, batchHydratePosts, collection, db, deleteDoc, deleteField, doc, endAt,
+  addDoc, batchHydratePosts, collection, db, deleteDoc, doc, endAt,
   getCountFromServer, getDoc, getDocs, limit, onSnapshot, orderBy, query,
   serverTimestamp, setDoc, startAfter, startAt, Timestamp, updateDoc, where,
 } from '../lib/documentDb'
@@ -253,6 +253,25 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       setBlocks(blockSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
       setConversations(mappedConversations)
       setSavedIds(savedSnapshot.docs.map((s) => s.id))
+      // Hydrate per-conversation unread message counts for inactive chats.
+      if (mappedConversations.length) {
+        Promise.all(
+          mappedConversations.slice(0, 20).map(async (conv) => {
+            try {
+              const snap = await getDocs(query(collection(db, 'conversations', conv.id, 'messages'), orderBy('createdAt', 'desc'), limit(25)))
+              const unread = snap.docs.filter((d) => {
+                const data = d.data()
+                return data.senderId !== user.uid && !data.deletedForEveryone && !(Array.isArray(data.readBy) && data.readBy.includes(user.uid))
+              }).length
+              return [conv.id, unread]
+            } catch {
+              return [conv.id, 0]
+            }
+          }),
+        ).then((entries) => {
+          setUnreadByConv((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+        })
+      }
       await loadNotifications()
     } catch (error) {
       const msg = friendlyError(error)
@@ -532,6 +551,20 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       setExpanded((c) => ({ ...c, [postId]: true }))
       await loadComments(postId)
     } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const editComment = async (postId, commentId, bodyInput) => {
+    const body = String(bodyInput || '').trim()
+    if (!body || body.length > 2000) { onFlash('Comments must be 1–2,000 characters.', 'error'); return false }
+    try {
+      await updateDoc(doc(db, 'posts', postId, 'comments', commentId), { body, editedAt: serverTimestamp() })
+      setPosts((rows) => rows.map((p) => p.id !== postId ? p : {
+        ...p,
+        comments: (p.comments || []).map((c) => c.id === commentId ? { ...c, body, editedAt: Date.now() } : c),
+      }))
+      onFlash('Comment updated.')
+      return true
+    } catch (error) { onFlash(friendlyError(error), 'error'); return false }
   }
 
   const deleteComment = async (postId, commentId) => {
@@ -1055,6 +1088,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   expanded={expanded}
                   setExpanded={setExpanded}
                   onComment={(post) => addComment(post.id, post.userId)}
+                  onEditComment={editComment}
                   onDeleteComment={deleteComment}
                   onLoadComments={loadComments}
                   commentLoading={commentLoading}
@@ -1111,6 +1145,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
               {page === 'Messages' && (
                 <MessagesView
                   conversations={conversations.filter((c) => c.person && !blockedIds.has(c.person.id))}
+                  unreadByConv={unreadByConv}
                   active={activeConversation}
                   setActive={(conv) => { setActiveConversation(conv); if (conv) loadMessages(conv.id) }}
                   messages={messages}
@@ -1286,7 +1321,7 @@ function FeedView({
   posts, profile, stories, userId, savedIds, composer, setComposer, visibility, setVisibility,
   mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onSave, onEditPost,
   onDeletePost, onReact, onCommentReact, commentDrafts, setCommentDrafts, expanded, setExpanded,
-  onComment, onDeleteComment, onLoadComments, commentLoading, hasMore, loadingMore, onLoadMore,
+  onComment, onEditComment, onDeleteComment, onLoadComments, commentLoading, hasMore, loadingMore, onLoadMore,
   onMessage, onNavigate, onReport,
 }) {
   const [showGifInput, setShowGifInput] = useState(false)
@@ -1357,6 +1392,7 @@ function FeedView({
             if (opening && !post.commentsLoaded) onLoadComments(post.id)
           }}
           onComment={() => onComment(post)}
+          onEditComment={(cid, body) => onEditComment(post.id, cid, body)}
           onDeleteComment={(cid) => onDeleteComment(post.id, cid)}
           onLoadOlderComments={() => onLoadComments(post.id, true)}
           commentsLoading={Boolean(commentLoading[post.id])}
@@ -1379,11 +1415,13 @@ function FeedView({
 
 function PostCard({
   post, owned, userId, saved, onSave, onEditPost, onDeletePost, onReact, onCommentReact,
-  commentDraft, setCommentDraft, expanded, toggleExpanded, onComment, onDeleteComment,
+  commentDraft, setCommentDraft, expanded, toggleExpanded, onComment, onEditComment, onDeleteComment,
   onLoadOlderComments, commentsLoading, onMessage, onNavigate, onReport,
 }) {
   const [picker, setPicker] = useState(false)
   const [commentPicker, setCommentPicker] = useState(null)
+  const [editingCommentId, setEditingCommentId] = useState(null)
+  const [editingCommentBody, setEditingCommentBody] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editBody, setEditBody] = useState(post.body || '')
@@ -1480,7 +1518,22 @@ function PostCard({
               <div className="comment-content">
                 <div className="comment-bubble">
                   <strong>{nameOf(comment.author)}</strong>
-                  <p>{comment.body}</p>
+                  {editingCommentId === comment.id ? (
+                    <form
+                      className="comment-edit-form"
+                      onSubmit={async (e) => {
+                        e.preventDefault()
+                        const ok = await onEditComment(comment.id, editingCommentBody)
+                        if (ok) { setEditingCommentId(null); setEditingCommentBody('') }
+                      }}
+                    >
+                      <input value={editingCommentBody} onChange={(e) => setEditingCommentBody(e.target.value)} maxLength={2000} autoFocus aria-label="Edit comment" />
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingCommentId(null)}>Cancel</button>
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={!editingCommentBody.trim()}>Save</button>
+                    </form>
+                  ) : (
+                    <p>{comment.body}</p>
+                  )}
                 </div>
                 <div className="comment-tools">
                   {/* FIXED BUG F1: Passes (comment, kind) properly! */}
@@ -1497,9 +1550,12 @@ function PostCard({
                     )}
                   </div>
                   {comment.reactionCount > 0 && <span>{comment.reactionCount}</span>}
-                  <span>{dateLabel(comment.createdAt)}</span>
+                  <span>{dateLabel(comment.createdAt)}{comment.editedAt ? ' · edited' : ''}</span>
                   {comment.userId === userId ? (
-                    <button type="button" className="danger-link" onClick={() => onDeleteComment(comment.id)}>Delete</button>
+                    <>
+                      <button type="button" onClick={() => { setEditingCommentId(comment.id); setEditingCommentBody(comment.body || '') }}>Edit</button>
+                      <button type="button" className="danger-link" onClick={() => onDeleteComment(comment.id)}>Delete</button>
+                    </>
                   ) : (
                     <button type="button" onClick={() => onReport({ type: 'comment', id: `${post.id}/${comment.id}`, ownerId: comment.userId, label: `Comment by ${nameOf(comment.author)}` })}>Report</button>
                   )}
@@ -1753,7 +1809,7 @@ function SearchView({ search, setSearch, profiles, posts, onNavigate, onRequest,
 }
 
 function MessagesView({
-  conversations, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder,
+  conversations, unreadByConv = {}, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder,
   userId, profileMap, onSend, onDeleteForEveryone, onViewOnce, onPreviewImage, onCall,
 }) {
   const [filter, setFilter] = useState('')
@@ -1776,12 +1832,16 @@ function MessagesView({
       <div className="messages-layout card">
         <div className="conversation-list">
           <div className="conv-search"><Search size={14} /><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter chats…" /></div>
-          {visibleConversations.map((conv) => (
-            <button type="button" key={conv.id} className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
-              <Avatar profile={conv.person} size="small" />
-              <div className="conv-copy"><strong>{nameOf(conv.person)}</strong><small>@{conv.person?.username}</small></div>
-            </button>
-          ))}
+          {visibleConversations.map((conv) => {
+            const unread = unreadByConv[conv.id] || 0
+            return (
+              <button type="button" key={conv.id} className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
+                <Avatar profile={conv.person} size="small" />
+                <div className="conv-copy"><strong>{nameOf(conv.person)}</strong><small>@{conv.person?.username}</small></div>
+                {unread > 0 && <b className="nav-badge">{unread > 99 ? '99+' : unread}</b>}
+              </button>
+            )
+          })}
           {!visibleConversations.length && <p className="muted-note" style={{ padding: 12 }}>No conversations yet.</p>}
         </div>
 
@@ -1905,6 +1965,8 @@ function NotificationsView({ notifications, unreadCount, onMarkAllRead, onMarkRe
 
 function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
   const [editing, setEditing] = useState(false)
+  const [editingPostId, setEditingPostId] = useState(null)
+  const [editingPostBody, setEditingPostBody] = useState('')
   const [name, setName] = useState(profile?.displayName || '')
   const [bio, setBio] = useState(profile?.bio || '')
   const [headline, setHeadline] = useState(profile?.headline || '')
@@ -1996,16 +2058,30 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
       {posts.map((post) => (
         <article className="card saved-post-card" key={post.id}>
           <div className="saved-meta">
-            <small>{dateLabel(post.createdAt)}</small>
+            <small>{dateLabel(post.createdAt)}{post.editedAt ? ' · edited' : ''}</small>
             <div className="table-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
-                const next = window.prompt('Edit post text:', post.body || '')
-                if (next !== null) onEditPost(post.id, next)
-              }}>Edit</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingPostId(post.id); setEditingPostBody(post.body || '') }}>Edit</button>
               <button type="button" className="btn btn-danger btn-sm" onClick={() => onDeletePost(post.id)}>Delete</button>
             </div>
           </div>
-          {post.body && <p>{post.body}</p>}
+          {editingPostId === post.id ? (
+            <form
+              className="post-edit-form"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                const ok = await onEditPost(post.id, editingPostBody)
+                if (ok) { setEditingPostId(null); setEditingPostBody('') }
+              }}
+            >
+              <textarea value={editingPostBody} onChange={(e) => setEditingPostBody(e.target.value)} maxLength={5000} rows={3} autoFocus aria-label="Edit post text" />
+              <div className="edit-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingPostId(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary btn-sm">Save changes</button>
+              </div>
+            </form>
+          ) : (
+            post.body && <p>{post.body}</p>
+          )}
           {post.mediaUrl && (post.mediaType === 'video' ? <video src={post.mediaUrl} controls className="saved-thumb" /> : <img src={post.mediaUrl} alt="Your post" className="saved-thumb" loading="lazy" />)}
         </article>
       ))}

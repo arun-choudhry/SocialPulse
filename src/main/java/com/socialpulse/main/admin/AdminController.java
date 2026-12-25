@@ -3,6 +3,7 @@ package com.socialpulse.main.admin;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.socialpulse.main.auth.AuthService;
+import com.socialpulse.main.cloud.CloudinaryStorageService;
 import com.socialpulse.main.cloud.TursoClient;
 import com.socialpulse.main.social.NotificationController;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -36,12 +37,14 @@ public class AdminController {
     private final TursoClient turso;
     private final ObjectMapper mapper;
     private final AuditLogService audit;
+    private final CloudinaryStorageService storage;
 
-    public AdminController(AuthService auth, TursoClient turso, ObjectMapper mapper, AuditLogService audit) {
+    public AdminController(AuthService auth, TursoClient turso, ObjectMapper mapper, AuditLogService audit, CloudinaryStorageService storage) {
         this.auth = auth;
         this.turso = turso;
         this.mapper = mapper;
         this.audit = audit;
+        this.storage = storage;
     }
 
     @GetMapping("/access")
@@ -162,9 +165,13 @@ public class AdminController {
         AuthService.User admin = requireAdmin(authorization);
         String path = "posts/" + postId;
         List<Map<String, Object>> rows = turso.query("SELECT data FROM social_documents WHERE path = ? LIMIT 1", path);
-        String ownerId = rows.isEmpty() ? "" : String.valueOf(parseData(rows.get(0).get("data")).getOrDefault("userId", ""));
+        Map<String, Object> data = rows.isEmpty() ? Map.of() : parseData(rows.get(0).get("data"));
+        String ownerId = String.valueOf(data.getOrDefault("userId", ""));
         turso.query("DELETE FROM social_documents WHERE path = ? OR (substr(path, 1, length(?)) = ? AND substr(path, length(?) + 1, 1) = '/')",
                 path, path, path, path);
+        if (data.get("mediaUrl") != null) {
+            storage.deleteAssetByUrl(String.valueOf(data.get("mediaUrl")));
+        }
         if (!ownerId.isBlank()) {
             NotificationController.createSystem(
                     turso, ownerId, admin.uid(), "moderation",

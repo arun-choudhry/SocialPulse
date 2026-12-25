@@ -4,8 +4,14 @@ import com.socialpulse.main.auth.AuthService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
@@ -13,6 +19,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class CloudinaryStorageService {
@@ -20,9 +28,12 @@ public class CloudinaryStorageService {
             "image/jpeg", "jpg", "image/png", "png", "image/webp", "webp", "image/gif", "gif",
             "video/mp4", "mp4", "video/webm", "webm");
     private static final Set<String> IMAGE_TYPES = Set.of("image/jpeg", "image/png", "image/webp", "image/gif");
+    private static final Pattern CLOUDINARY_PUBLIC_ID = Pattern.compile("/(image|video)/upload/(?:v\\d+/)?(.+?)(?:\\.[a-zA-Z0-9]+)?$");
+
     private final String cloudName;
     private final String apiKey;
     private final String apiSecret;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).build();
 
     public CloudinaryStorageService(
             @Value("${cloudinary.cloud-name:}") String cloudName,
@@ -33,8 +44,12 @@ public class CloudinaryStorageService {
         this.apiSecret = clean(apiSecret);
     }
 
+    public boolean isConfigured() {
+        return !cloudName.isBlank() && !apiKey.isBlank() && !apiSecret.isBlank();
+    }
+
     public UploadSignature createUpload(AuthService.User user, String folderInput, String contentTypeInput, Long sizeBytes) {
-        if (cloudName.isBlank() || apiKey.isBlank() || apiSecret.isBlank()) {
+        if (!isConfigured()) {
             throw new StorageException(503, "Media uploads are not configured yet.");
         }
 
@@ -71,6 +86,59 @@ public class CloudinaryStorageService {
         return new UploadSignature(cloudName, apiKey, timestamp, signature, folder, publicId, resourceType);
     }
 
+    /** Extracts {resourceType, publicId} from a SocialPulse Cloudinary URL, or null if not managed by us. */
+    public static AssetRef parseCloudinaryUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) return null;
+        try {
+            URI uri = URI.create(rawUrl.trim());
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || !"res.cloudinary.com".equalsIgnoreCase(uri.getHost())) {
+                return null;
+            }
+            Matcher matcher = CLOUDINARY_PUBLIC_ID.matcher(uri.getPath());
+            if (!matcher.find()) return null;
+            String resourceType = matcher.group(1);
+            String publicId = matcher.group(2);
+            if (!publicId.startsWith("socialpulse/")) return null;
+            return new AssetRef(resourceType, publicId);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /** Best-effort asset removal when a post, story, or account is deleted. Never blocks DB erasure. */
+    public boolean deleteAssetByUrl(String rawUrl) {
+        if (!isConfigured()) return false;
+        AssetRef ref = parseCloudinaryUrl(rawUrl);
+        if (ref == null) return false;
+        try {
+            long timestamp = Instant.now().getEpochSecond();
+            Map<String, String> parameters = new TreeMap<>();
+            parameters.put("invalidate", "true");
+            parameters.put("public_id", ref.publicId());
+            parameters.put("timestamp", Long.toString(timestamp));
+            String signature = sign(parameters);
+
+            String body = "public_id=" + encode(ref.publicId())
+                    + "&invalidate=true"
+                    + "&timestamp=" + timestamp
+                    + "&api_key=" + encode(apiKey)
+                    + "&signature=" + encode(signature);
+            URI endpoint = URI.create("https://api.cloudinary.com/v1_1/" + encode(cloudName) + "/" + ref.resourceType() + "/destroy");
+            HttpRequest request = HttpRequest.newBuilder(endpoint)
+                    .timeout(Duration.ofSeconds(8))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            return response.statusCode() >= 200 && response.statusCode() < 300;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private String sign(Map<String, String> parameters) {
         String canonical = parameters.entrySet().stream()
                 .map(entry -> entry.getKey() + "=" + entry.getValue())
@@ -84,8 +152,13 @@ public class CloudinaryStorageService {
         }
     }
 
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
     private static String clean(String value) { return value == null ? "" : value.trim(); }
 
+    public record AssetRef(String resourceType, String publicId) { }
     public record UploadSignature(String cloudName, String apiKey, long timestamp, String signature,
                                   String folder, String publicId, String resourceType) { }
 

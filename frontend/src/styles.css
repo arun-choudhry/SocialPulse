@@ -311,6 +311,8 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .comment-bubble { display: inline-block; max-width: 100%; padding: 9px 12px; border-radius: 12px; background: var(--surface-2); }
 .comment-bubble strong { font-size: 13px; }
 .comment-bubble p { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.comment-edit-form { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.comment-edit-form input { flex: 1 1 180px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 13.5px; }
 .comment-tools { display: flex; align-items: center; gap: 12px; padding: 3px 6px; font-size: 12px; color: var(--muted); }
 .comment-tools button { border: 0; background: transparent; padding: 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 .comment-tools button.comment-reacted { color: var(--accent); }

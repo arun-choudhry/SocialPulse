@@ -3,6 +3,7 @@ package com.socialpulse.main.data;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.socialpulse.main.auth.AuthService;
+import com.socialpulse.main.cloud.CloudinaryStorageService;
 import com.socialpulse.main.cloud.TursoClient;
 import org.springframework.stereotype.Service;
 
@@ -22,11 +23,18 @@ public class DocumentStore {
     private final TursoClient turso;
     private final ObjectMapper mapper;
     private final DocumentPolicy policy;
+    private final CloudinaryStorageService storage;
 
-    public DocumentStore(TursoClient turso, ObjectMapper mapper, DocumentPolicy policy) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public DocumentStore(TursoClient turso, ObjectMapper mapper, DocumentPolicy policy, CloudinaryStorageService storage) {
         this.turso = turso;
         this.mapper = mapper;
         this.policy = policy;
+        this.storage = storage;
+    }
+
+    public DocumentStore(TursoClient turso, ObjectMapper mapper, DocumentPolicy policy) {
+        this(turso, mapper, policy, null);
     }
 
     public Document get(String path, AuthService.User user) {
@@ -131,8 +139,14 @@ public class DocumentStore {
         if (segments.length == 2 && "posts".equals(segments[0])) {
             turso.query("DELETE FROM social_documents WHERE path = ? OR (substr(path, 1, length(?)) = ? AND substr(path, length(?) + 1, 1) = '/')",
                     safePath, safePath, safePath, safePath);
+            if (storage != null && existing.data().get("mediaUrl") != null) {
+                storage.deleteAssetByUrl(String.valueOf(existing.data().get("mediaUrl")));
+            }
         } else {
             turso.query("DELETE FROM social_documents WHERE path = ?", safePath);
+            if (storage != null && segments.length == 2 && "stories".equals(segments[0]) && existing.data().get("mediaUrl") != null) {
+                storage.deleteAssetByUrl(String.valueOf(existing.data().get("mediaUrl")));
+            }
         }
     }
 
