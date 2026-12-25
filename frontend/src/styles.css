@@ -448,7 +448,8 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .empty-icon { width: 52px; height: 52px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }
 .empty-state p { color: var(--muted); max-width: 360px; margin: 0; font-size: 14px; }
 
-.modal-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(15, 14, 22, 0.65); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 18px; }
+.modal-backdrop { position: fixed; inset: 0; z-index: 125; background: rgba(15, 14, 22, 0.65); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 18px; }
+.call-modal-backdrop { z-index: 130; background: rgba(12, 10, 20, 0.86); }
 .modal-dialog { position: relative; width: min(440px, 100%); padding: 26px; display: grid; gap: 12px; box-shadow: var(--shadow-lg); }
 .modal-close { position: absolute; top: 12px; right: 12px; }
 .modal-icon { width: 42px; height: 42px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; }

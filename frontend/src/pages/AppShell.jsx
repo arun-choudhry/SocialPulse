@@ -2690,7 +2690,7 @@ function CallModal({ call, onAccept, onEnd, onToggleTrack, version }) {
   useEffect(() => { if (localRef.current && call.localStream) localRef.current.srcObject = call.localStream }, [call.localStream, version])
 
   return (
-    <div className="modal-backdrop">
+    <div className="modal-backdrop call-modal-backdrop" role="dialog" aria-modal="true" aria-label={`${call.mode} call`}>
       <div className="card call-modal">
         <button type="button" className="icon-btn modal-close" onClick={onEnd}><X size={18} /></button>
         {call.mode === 'video' && call.remoteStream ? <video className="remote-video" ref={remoteRef} autoPlay playsInline /> : <Avatar profile={call.person} size="profile" />}
