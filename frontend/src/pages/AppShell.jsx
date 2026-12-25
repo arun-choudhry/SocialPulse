@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
+  ArrowLeft, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Menu,
   MessageCircle, Mic, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, Plus, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
@@ -2065,7 +2065,7 @@ function MessagesView({
   return (
     <div className="stack-page">
       <div className="page-heading"><div><span className="eyebrow">PRIVATE CHAT</span><h1>Messages</h1><p>Real-time conversations with read receipts.</p></div></div>
-      <div className="messages-layout card">
+      <div className={`messages-layout card${active ? ' has-active-chat' : ''}`}>
         <div className="conversation-list">
           <div className="conv-search"><Search size={14} /><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter chats…" /></div>
           {visibleConversations.map((conv) => {
@@ -2085,6 +2085,9 @@ function MessagesView({
           {active ? (
             <>
               <header className="chat-header">
+                <button type="button" className="icon-btn chat-back-btn" aria-label="Back to conversations" onClick={() => setActive(null)}>
+                  <ArrowLeft size={20} />
+                </button>
                 <Avatar profile={active.person} size="small" />
                 <div><strong>{nameOf(active.person)}</strong><small>@{active.person?.username}</small></div>
                 <div className="chat-controls">

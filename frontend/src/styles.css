@@ -380,7 +380,9 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .conv-copy small { color: var(--muted); font-size: 12px; }
 .chat-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-header { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
-.chat-header > div:nth-child(2) { flex: 1; }
+.chat-back-btn { display: none; }
+.chat-header-info { flex: 1; min-width: 0; }
+.chat-header > div:first-of-type { flex: 1; min-width: 0; }
 .chat-header strong, .chat-header small { display: block; }
 .chat-header small { color: var(--muted); font-size: 12px; }
 .chat-controls { display: flex; gap: 4px; }
@@ -1192,8 +1194,37 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   .auth-story { padding: 26px; }
   .auth-form-side { padding: 26px; }
   .form-grid-2, .people-grid, .reels-grid, .landing-features { grid-template-columns: 1fr; }
-  .messages-layout { grid-template-columns: 1fr; height: auto; }
-  .conversation-list { max-height: 200px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .messages-layout { grid-template-columns: 1fr; height: auto; min-height: 0; }
+  .conversation-list { max-height: none; border-right: 0; border-bottom: 0; }
+  .messages-layout:not(.has-active-chat) .chat-panel { display: none; }
+  .messages-layout.has-active-chat .conversation-list { display: none; }
+  .messages-layout.has-active-chat .chat-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 95;
+    height: 100dvh;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    animation: chat-slide-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes chat-slide-in {
+    from { opacity: 0.7; transform: translateX(28px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  .chat-back-btn { display: inline-grid; margin-left: -6px; }
+  .messages-layout.has-active-chat .chat-header {
+    padding: 12px 14px;
+    padding-top: calc(12px + env(safe-area-inset-top));
+  }
+  .messages-layout.has-active-chat .chat-header > div:nth-of-type(1) {
+    flex: 1;
+    min-width: 0;
+  }
+  .messages-layout.has-active-chat .chat-compose {
+    padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+    background: var(--surface);
+  }
   .admin-shell { grid-template-columns: 1fr; }
   .admin-sidebar { position: static; height: auto; }
   .admin-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
