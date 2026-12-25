@@ -3,7 +3,7 @@ import {
   ArrowLeft, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
   MessageCircle, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Search,
-  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
+  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import {
@@ -1037,6 +1037,49 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     }
   }
 
+  const switchCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) return
+    if (callRef.current?.sharingScreen) {
+      onFlash('Stop screen sharing to switch camera.', 'error')
+      return
+    }
+    const currentVideo = localStreamRef.current?.getVideoTracks()?.[0] || null
+    const currentDeviceId = currentVideo?.getSettings?.().deviceId
+    const nextFacing = callRef.current?.facingMode === 'environment' ? 'user' : 'environment'
+    let newStream
+    try {
+      newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { exact: nextFacing } }, audio: false })
+    } catch {
+      try {
+        const devices = (await navigator.mediaDevices.enumerateDevices?.() || []).filter((d) => d.kind === 'videoinput')
+        const other = devices.find((d) => d.deviceId && d.deviceId !== currentDeviceId)
+        if (other) {
+          newStream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: other.deviceId } }, audio: false })
+        } else {
+          newStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: nextFacing }, audio: false })
+        }
+      } catch (error) {
+        onFlash(error?.name === 'NotAllowedError' ? 'Allow camera permission to switch camera.' : 'No secondary camera found on this device.', 'error')
+        return
+      }
+    }
+    const [newTrack] = newStream.getVideoTracks()
+    if (!newTrack) return
+    newTrack.enabled = !callRef.current?.cameraOff
+    if (!localStreamRef.current) localStreamRef.current = new MediaStream()
+    localStreamRef.current.getVideoTracks().forEach((t) => {
+      localStreamRef.current.removeTrack(t)
+      t.stop()
+    })
+    localStreamRef.current.addTrack(newTrack)
+    for (const { pc } of allActivePeers()) {
+      const sender = pc.getSenders().find((s) => s.track?.kind === 'video')
+      if (sender) await sender.replaceTrack(newTrack).catch(() => {})
+    }
+    setCall((c) => c ? { ...c, facingMode: nextFacing, localStream: localStreamRef.current } : c)
+    setCallVersion((v) => v + 1)
+  }
+
   const inviteFriendToCall = async (person) => {
     const current = callRef.current
     if (!current?.callId || !person?.id || extraPeersRef.current.has(person.id) || current.otherUserId === person.id) return
@@ -1542,6 +1585,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
           onEnd={() => finishCall()}
           onToggleTrack={toggleCallTrack}
           onToggleScreenShare={toggleScreenShare}
+          onSwitchCamera={switchCamera}
           onInvite={inviteFriendToCall}
           version={callVersion}
         />
@@ -2841,9 +2885,11 @@ function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, o
   )
 }
 
-function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleScreenShare, onInvite, version }) {
+function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleScreenShare, onSwitchCamera, onInvite, version }) {
   const remoteRef = useRef(null)
   const localRef = useRef(null)
+  const miniVideoRef = useRef(null)
+  const miniDragRef = useRef(null)
   const stageRef = useRef(null)
   const dragRef = useRef(null)
   const [inviteOpen, setInviteOpen] = useState(false)
@@ -2852,19 +2898,51 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const [minimized, setMinimized] = useState(false)
   const [nativePip, setNativePip] = useState(false)
   const [pipPos, setPipPos] = useState({ x: 16, y: 84 })
+  const [miniPos, setMiniPos] = useState({ x: Math.max(12, window.innerWidth - 156), y: 76 })
+
+  const activeLocalStream = call.sharingScreen && call.screenStream ? call.screenStream : call.localStream
+  const isFrontCam = !call.sharingScreen && call.facingMode !== 'environment'
+  const showMiniVideo = minimized && call.mode === 'video' && (call.remoteStream || activeLocalStream)
 
   useEffect(() => {
     const el = remoteRef.current
-    if (el && call.remoteStream) el.srcObject = call.remoteStream
+    if (el && call.remoteStream) {
+      el.srcObject = call.remoteStream
+      el.play?.().catch(() => {})
+    }
     if (!el) return undefined
+    const handleLeavePip = () => setNativePip(false)
+    const handleWebkitMode = () => {
+      setNativePip(el.webkitPresentationMode === 'picture-in-picture')
+    }
+    el.addEventListener('leavepictureinpicture', handleLeavePip)
+    el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
+    return () => {
+      el.removeEventListener('leavepictureinpicture', handleLeavePip)
+      el.removeEventListener('webkitpresentationmodechanged', handleWebkitMode)
+    }
+  }, [call.remoteStream, call.mode, minimized])
+
+  useEffect(() => {
+    if (localRef.current && activeLocalStream) {
+      localRef.current.srcObject = activeLocalStream
+      localRef.current.play?.().catch(() => {})
+    }
+    if (!localRef.current) return undefined
+    const el = localRef.current
     const handleLeavePip = () => setNativePip(false)
     el.addEventListener('leavepictureinpicture', handleLeavePip)
     return () => el.removeEventListener('leavepictureinpicture', handleLeavePip)
-  }, [call.remoteStream, call.mode, minimized])
+  }, [activeLocalStream, call.mode, minimized, version])
+
   useEffect(() => {
-    const stream = call.sharingScreen && call.screenStream ? call.screenStream : call.localStream
-    if (localRef.current && stream) localRef.current.srcObject = stream
-  }, [call.localStream, call.screenStream, call.sharingScreen, call.mode, minimized, version])
+    if (!showMiniVideo || !miniVideoRef.current) return
+    const stream = call.remoteStream || activeLocalStream
+    if (stream) {
+      miniVideoRef.current.srcObject = stream
+      miniVideoRef.current.play?.().catch(() => {})
+    }
+  }, [showMiniVideo, call.remoteStream, activeLocalStream, version])
 
   useEffect(() => {
     if (call.incoming) return undefined
@@ -2879,20 +2957,33 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   }
 
   const togglePip = async () => {
-    const videoEl = remoteRef.current
-    if (call.mode === 'video' && videoEl && document.pictureInPictureEnabled && videoEl.readyState >= 2) {
+    if (call.mode !== 'video') return
+    if (document.pictureInPictureElement) {
       try {
-        if (document.pictureInPictureElement) {
-          await document.exitPictureInPicture()
-          setNativePip(false)
-        } else {
+        await document.exitPictureInPicture()
+        setNativePip(false)
+        return
+      } catch { /* ignore */ }
+    }
+    const candidates = [remoteRef.current, localRef.current].filter(
+      (el) => el && el.tagName === 'VIDEO' && el.srcObject
+    )
+    for (const videoEl of candidates) {
+      try {
+        await videoEl.play?.().catch(() => {})
+        if (document.pictureInPictureEnabled && typeof videoEl.requestPictureInPicture === 'function') {
           await videoEl.requestPictureInPicture()
           setNativePip(true)
+          return
         }
-        return
-      } catch { /* fallback to in-app floating PiP */ }
+        if (typeof videoEl.webkitSetPresentationMode === 'function') {
+          videoEl.webkitSetPresentationMode('picture-in-picture')
+          setNativePip(true)
+          return
+        }
+      } catch { /* try next candidate or fall back to in-app floating video PiP */ }
     }
-    setMinimized((v) => !v)
+    setMinimized(true)
   }
 
   const startDrag = (event) => {
@@ -2921,6 +3012,29 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
 
   const endDrag = () => { dragRef.current = null }
 
+  const startMiniDrag = (event) => {
+    if (event.target.closest('button')) return
+    event.currentTarget.setPointerCapture?.(event.pointerId)
+    miniDragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: miniPos.x,
+      originY: miniPos.y,
+    }
+  }
+
+  const moveMiniDrag = (event) => {
+    if (!miniDragRef.current) return
+    const nextX = miniDragRef.current.originX + (event.clientX - miniDragRef.current.startX)
+    const nextY = miniDragRef.current.originY + (event.clientY - miniDragRef.current.startY)
+    setMiniPos({
+      x: Math.max(8, Math.min(nextX, Math.max(8, window.innerWidth - 152))),
+      y: Math.max(12, Math.min(nextY, Math.max(12, window.innerHeight - 210))),
+    })
+  }
+
+  const endMiniDrag = () => { miniDragRef.current = null }
+
   const statusText = call.incoming
     ? 'Incoming'
     : call.connectionState === 'connected'
@@ -2935,6 +3049,42 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const invitableFriends = friends.filter((f) => nameOf(f).toLowerCase().includes(inviteQuery.toLowerCase()))
 
   if (minimized) {
+    if (showMiniVideo) {
+      const showingRemote = Boolean(call.remoteStream)
+      return (
+        <div
+          className="call-mini-pip is-video"
+          style={{ left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto' }}
+          role="region"
+          aria-label="Minimized video call"
+          onPointerDown={startMiniDrag}
+          onPointerMove={moveMiniDrag}
+          onPointerUp={endMiniDrag}
+          onPointerCancel={endMiniDrag}
+        >
+          <video
+            ref={miniVideoRef}
+            className={!showingRemote && isFrontCam ? 'is-mirrored' : ''}
+            autoPlay
+            playsInline
+            muted={!showingRemote}
+          />
+          {!showingRemote && call.remoteStream && <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />}
+          <div className="call-mini-video-top">
+            <span>{statusText}</span>
+            <button type="button" className="call-mini-icon-btn" aria-label="Expand call" title="Expand call" onClick={() => setMinimized(false)}>
+              <Maximize2 size={13} />
+            </button>
+          </div>
+          <div className="call-mini-video-bottom">
+            <strong>{nameOf(call.person).split(' ')[0]}</strong>
+            <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
+              <PhoneOff size={13} />
+            </button>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="call-mini-pip card" role="region" aria-label="Minimized call">
         <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />
@@ -2972,9 +3122,9 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
       </div>
 
       {/* Draggable self-camera preview (mouse + touch) */}
-      {call.mode === 'video' && (call.localStream || call.screenStream) && (
+      {call.mode === 'video' && activeLocalStream && (
         <div
-          className={`call-local-pip${call.cameraOff && !call.sharingScreen ? ' is-off' : ''}`}
+          className={`call-local-pip${call.cameraOff && !call.sharingScreen ? ' is-off' : ''}${isFrontCam ? ' is-front' : ''}`}
           style={{ left: `${pipPos.x}px`, top: `${pipPos.y}px` }}
           onPointerDown={startDrag}
           onPointerMove={moveDrag}
@@ -2987,7 +3137,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
         </div>
       )}
 
-      {/* Top HUD Bar — shows caller, type, live timer, PiP, and Close for BOTH voice & video */}
+      {/* Top HUD Bar — shows caller, type, live timer, switch camera/PiP (video only), and minimize */}
       <header className="call-hud-top">
         <div className="call-hud-identity">
           <Avatar profile={call.person} size="small" />
@@ -3001,7 +3151,18 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </div>
         </div>
         <div className="call-hud-actions">
-          {!call.incoming && (
+          {call.mode === 'video' && !call.incoming && !call.sharingScreen && (
+            <button
+              type="button"
+              className="call-hud-btn"
+              aria-label="Switch camera"
+              title="Switch camera"
+              onClick={onSwitchCamera}
+            >
+              <SwitchCamera size={18} />
+            </button>
+          )}
+          {call.mode === 'video' && !call.incoming && (
             <button
               type="button"
               className={`call-hud-btn${nativePip ? ' active' : ''}`}
