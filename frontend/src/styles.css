@@ -566,4 +566,8 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
   .admin-sidebar { position: static; height: auto; }
   .admin-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .admin-main { padding: 18px 14px 48px; }
+  .landing-header { padding: 14px 16px; gap: 10px; }
+  .landing-nav { flex-wrap: nowrap; gap: 6px; }
+  .landing-nav .btn-ghost { display: none; }
+  .landing-nav .btn { padding: 7px 11px; font-size: 13px; white-space: nowrap; }
 }
