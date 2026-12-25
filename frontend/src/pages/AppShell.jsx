@@ -3072,8 +3072,11 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const moveDrag = (event) => {
     if (!dragRef.current) return
     const rect = stageRef.current?.getBoundingClientRect()
-    const maxW = (rect?.width || window.innerWidth) - 116
-    const maxH = (rect?.height || window.innerHeight) - 156
+    const isDesktop = window.innerWidth >= 821
+    const pipW = isDesktop ? 180 : 116
+    const pipH = isDesktop ? 236 : 156
+    const maxW = (rect?.width || window.innerWidth) - pipW
+    const maxH = (rect?.height || window.innerHeight) - pipH
     const nextX = dragRef.current.originX + (event.clientX - dragRef.current.startX)
     const nextY = dragRef.current.originY + (event.clientY - dragRef.current.startY)
     setPipPos({
@@ -3098,11 +3101,14 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
 
   const moveMiniDrag = (event) => {
     if (!miniDragRef.current) return
+    const isDesktop = window.innerWidth >= 821
+    const maxX = window.innerWidth - (isDesktop ? 204 : 156)
+    const maxY = window.innerHeight - (isDesktop ? 270 : 216)
     const nextX = miniDragRef.current.originX + (event.clientX - miniDragRef.current.startX)
     const nextY = miniDragRef.current.originY + (event.clientY - miniDragRef.current.startY)
     setMiniPos({
-      x: Math.max(8, Math.min(nextX, Math.max(8, window.innerWidth - 156))),
-      y: Math.max(12, Math.min(nextY, Math.max(12, window.innerHeight - 216))),
+      x: Math.max(8, Math.min(nextX, Math.max(8, maxX))),
+      y: Math.max(12, Math.min(nextY, Math.max(12, maxY))),
     })
   }
 
@@ -3192,14 +3198,17 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           )}
           {posterMode && (
             <div className="call-poster-bg" aria-hidden="true">
-              {callerPhoto ? (
-                <img className="call-poster-img" src={callerPhoto} alt="" />
-              ) : (
-                <div className="call-poster-fallback">
-                  <span>{initialsOf(call.person)}</span>
-                </div>
-              )}
-              <div className="call-poster-scrim" />
+              {callerPhoto && <img className="call-poster-ambient" src={callerPhoto} alt="" />}
+              <div className="call-poster-card">
+                {callerPhoto ? (
+                  <img className="call-poster-img" src={callerPhoto} alt="" />
+                ) : (
+                  <div className="call-poster-fallback">
+                    <span>{initialsOf(call.person)}</span>
+                  </div>
+                )}
+                <div className="call-poster-scrim" />
+              </div>
             </div>
           )}
         </div>

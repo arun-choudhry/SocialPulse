@@ -612,6 +612,12 @@ body.has-call-banner::before {
   overflow: hidden;
   background: linear-gradient(160deg, #3c2a6d 0%, #1c1630 58%, #0c0a14 100%);
 }
+.call-poster-ambient { display: none; }
+.call-poster-card {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
 .call-poster-img {
   width: 100%;
   height: 100%;
@@ -751,6 +757,103 @@ body.has-call-banner::before {
 }
 @media (max-width: 360px) {
   .call-controls-dock.is-poster .call-ctrl-circle { width: 50px; height: 50px; }
+}
+/* PC / Desktop Call & Contact Poster Optimization */
+@media (min-width: 821px) {
+  .call-poster-bg {
+    display: grid;
+    place-items: center;
+    background: #0d0b16;
+  }
+  .call-poster-ambient {
+    display: block;
+    position: absolute;
+    inset: -40px;
+    width: calc(100% + 80px);
+    height: calc(100% + 80px);
+    object-fit: cover;
+    filter: blur(48px) brightness(0.42) saturate(1.3);
+    transform: scale(1.06);
+    pointer-events: none;
+  }
+  .call-poster-card {
+    position: relative;
+    inset: auto;
+    width: min(440px, 84vw);
+    height: min(760px, calc(100dvh - 48px));
+    border-radius: 32px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  }
+  .call-hud-top {
+    padding: 20px 28px 16px;
+  }
+  .call-hud-top.is-poster {
+    position: absolute;
+    top: max(24px, calc((100dvh - min(760px, calc(100dvh - 48px))) / 2));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(440px, 84vw);
+    padding: 18px 18px 0;
+  }
+  .call-poster-header {
+    position: absolute;
+    top: calc(max(24px, calc((100dvh - min(760px, calc(100dvh - 48px))) / 2)) + 64px);
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(400px, 80vw);
+    padding: 0 12px;
+  }
+  .call-poster-name {
+    font-size: clamp(38px, 4.2vw, 54px);
+    max-width: 100%;
+  }
+  .call-hud-bottom.is-poster {
+    position: absolute;
+    bottom: max(24px, calc((100dvh - min(760px, calc(100dvh - 48px))) / 2));
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(440px, 84vw);
+    padding: 0 18px 28px;
+    margin-top: 0;
+  }
+  .call-controls-dock.is-poster {
+    width: 100%;
+    gap: 10px;
+  }
+  .call-controls-dock.is-poster.is-incoming {
+    width: min(280px, 80%);
+  }
+  .call-controls-dock.is-poster .call-ctrl-circle {
+    width: 56px;
+    height: 56px;
+  }
+  .call-remote-full {
+    object-fit: contain;
+    background: radial-gradient(circle at 50% 45%, #1d1830 0%, #09080f 100%);
+  }
+  .call-local-pip {
+    width: 168px;
+    border-radius: 18px;
+  }
+  .call-fullscreen-overlay.is-mini-video {
+    inset: auto 24px 24px auto;
+    width: 196px;
+    height: 262px;
+  }
+  .call-hud-btn,
+  .call-ctrl-btn,
+  .call-banner-circle,
+  .call-banner-center,
+  .call-mini-icon-btn,
+  .call-mini-end {
+    cursor: pointer;
+  }
+  .call-hud-btn:hover { background: rgba(255, 255, 255, 0.24); }
+  .call-ctrl-btn:hover .call-ctrl-circle { transform: translateY(-2px); filter: brightness(1.08); }
+  .call-banner-circle:hover { filter: brightness(0.95); }
+  :root[data-theme="dark"] .call-banner-circle:hover { background: rgba(255, 255, 255, 0.16); }
 }
 @keyframes callPipIn {
   from { opacity: 0.65; transform: scale(1.18); }
