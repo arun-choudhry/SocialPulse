@@ -4,9 +4,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,6 +23,7 @@ import java.util.Map;
 /** Minimal parameterized client for Turso's SQL-over-HTTP pipeline. */
 @Component
 public class TursoClient {
+    private static final Logger log = LoggerFactory.getLogger(TursoClient.class);
     private final ObjectMapper mapper;
     private final HttpClient http;
     private final String databaseUrl;
@@ -74,7 +78,7 @@ public class TursoClient {
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload)))
                     .build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = sendWithRetry(request);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new TursoUnavailableException("Turso returned HTTP " + response.statusCode() + ".");
             }
@@ -109,7 +113,18 @@ public class TursoClient {
             Thread.currentThread().interrupt();
             throw new TursoUnavailableException("The database request was interrupted.");
         } catch (Exception error) {
+            log.warn("Turso request failed: {} - {}", error.getClass().getSimpleName(), error.getMessage());
             throw new TursoUnavailableException("Could not connect to Turso. Check the database URL and token.");
+        }
+    }
+
+    private HttpResponse<String> sendWithRetry(HttpRequest request) throws IOException, InterruptedException {
+        try {
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        } catch (IOException firstError) {
+            log.warn("Transient Turso error ({}); retrying once...", firstError.getClass().getSimpleName());
+            Thread.sleep(250);
+            return http.send(request, HttpResponse.BodyHandlers.ofString());
         }
     }
 
