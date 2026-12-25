@@ -1086,6 +1086,21 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
         </aside>
 
         <main className="main-content">
+          {(page === 'Reels' || page === 'Messages' || page === 'Search') && (
+            <div className="mobile-section-topbar">
+              <button
+                type="button"
+                className="profile-handle-btn"
+                aria-label="Open menu"
+                onClick={() => setMobileMenuOpen((v) => !v)}
+              >
+                {profile?.isPrivate && <Lock size={15} strokeWidth={2.4} />}
+                <span>{profile?.username || nameOf(profile)}</span>
+                <ChevronDown size={15} />
+              </button>
+            </div>
+          )}
+
           {!user.emailVerified && (
             <div className="verify-banner" role="status">
               <Shield size={16} />
