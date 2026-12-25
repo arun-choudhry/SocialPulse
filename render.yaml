@@ -34,3 +34,5 @@ services:
         sync: false
       - key: SOCIALPULSE_MAIL_FROM
         sync: false
+      - key: BREVO_API_KEY
+        sync: false

@@ -275,7 +275,7 @@ public class AuthService {
         }
         audit.log(user.uid(), user.email(), "auth.email_verification_requested", "user", user.uid(), Map.of("mailConfigured", mailConfigured, "sent", sent));
         if (mailConfigured && !sent) {
-            throw new AuthException(502, "Could not send verification email via SMTP. Check SMTP_HOST, SMTP_PORT, SMTP_USERNAME, and SMTP_PASSWORD.");
+            throw new AuthException(502, "Could not send verification email. Check BREVO_API_KEY (recommended on Render Free) or SMTP settings in server logs.");
         }
         return Map.of(
                 "ok", true,

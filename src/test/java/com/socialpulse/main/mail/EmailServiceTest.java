@@ -35,4 +35,19 @@ class EmailServiceTest {
         assertTrue(html.contains("social<span style=\"color:#6d4aff;\">pulse</span>."));
         assertTrue(html.contains(url));
     }
+
+    @Test
+    void detectsBrevoConfigAndParsesSenderHeader() {
+        DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
+        EmailService service = new EmailService(
+                factory.getBeanProvider(JavaMailSender.class),
+                "", "", "", "SocialPulse <noreply@example.com>", "https://socialpulse-hub.web.app", "xkeysib-test");
+        assertTrue(service.isBrevoConfigured());
+        assertTrue(service.isConfigured());
+        assertFalse(service.isSmtpConfigured());
+        assertEquals("noreply@example.com", EmailService.parseSenderEmail("SocialPulse <noreply@example.com>"));
+        assertEquals("SocialPulse", EmailService.parseSenderName("SocialPulse <noreply@example.com>"));
+        assertEquals("me@gmail.com", EmailService.parseSenderEmail("me@gmail.com"));
+        assertEquals("SocialPulse", EmailService.parseSenderName("me@gmail.com"));
+    }
 }
