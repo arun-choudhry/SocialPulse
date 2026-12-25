@@ -2885,35 +2885,46 @@ function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, o
   )
 }
 
+function hasLiveVideo(stream) {
+  return Boolean(stream?.getVideoTracks?.().some((t) => t.readyState === 'live' && t.enabled !== false))
+}
+
 function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleScreenShare, onSwitchCamera, onInvite, version }) {
   const remoteRef = useRef(null)
   const localRef = useRef(null)
-  const miniVideoRef = useRef(null)
-  const miniDragRef = useRef(null)
   const stageRef = useRef(null)
   const dragRef = useRef(null)
+  const miniDragRef = useRef(null)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteQuery, setInviteQuery] = useState('')
   const [elapsed, setElapsed] = useState(0)
   const [minimized, setMinimized] = useState(false)
   const [nativePip, setNativePip] = useState(false)
   const [pipPos, setPipPos] = useState({ x: 16, y: 84 })
-  const [miniPos, setMiniPos] = useState({ x: Math.max(12, window.innerWidth - 156), y: 76 })
+  const [miniPos, setMiniPos] = useState(null)
 
   const activeLocalStream = call.sharingScreen && call.screenStream ? call.screenStream : call.localStream
   const isFrontCam = !call.sharingScreen && call.facingMode !== 'environment'
-  const showMiniVideo = minimized && call.mode === 'video' && (call.remoteStream || activeLocalStream)
+  const remoteHasVideo = call.mode === 'video' && hasLiveVideo(call.remoteStream)
+  const localHasVideo = call.mode === 'video' && (call.sharingScreen ? Boolean(call.screenStream) : hasLiveVideo(call.localStream))
+  const isMiniVideo = minimized && !nativePip && call.mode === 'video' && (remoteHasVideo || localHasVideo)
+  const isMiniPill = (minimized && !isMiniVideo) || nativePip
 
   useEffect(() => {
     const el = remoteRef.current
-    if (el && call.remoteStream) {
+    if (!el) return undefined
+    if (call.remoteStream && el.srcObject !== call.remoteStream) {
       el.srcObject = call.remoteStream
       el.play?.().catch(() => {})
     }
-    if (!el) return undefined
-    const handleLeavePip = () => setNativePip(false)
+    const handleLeavePip = () => {
+      setNativePip(false)
+      setMinimized(false)
+    }
     const handleWebkitMode = () => {
-      setNativePip(el.webkitPresentationMode === 'picture-in-picture')
+      const inPip = el.webkitPresentationMode === 'picture-in-picture'
+      setNativePip(inPip)
+      if (!inPip) setMinimized(false)
     }
     el.addEventListener('leavepictureinpicture', handleLeavePip)
     el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
@@ -2921,28 +2932,31 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
       el.removeEventListener('leavepictureinpicture', handleLeavePip)
       el.removeEventListener('webkitpresentationmodechanged', handleWebkitMode)
     }
-  }, [call.remoteStream, call.mode, minimized])
+  }, [call.remoteStream, call.mode, version])
 
   useEffect(() => {
-    if (localRef.current && activeLocalStream) {
-      localRef.current.srcObject = activeLocalStream
-      localRef.current.play?.().catch(() => {})
-    }
-    if (!localRef.current) return undefined
     const el = localRef.current
-    const handleLeavePip = () => setNativePip(false)
-    el.addEventListener('leavepictureinpicture', handleLeavePip)
-    return () => el.removeEventListener('leavepictureinpicture', handleLeavePip)
-  }, [activeLocalStream, call.mode, minimized, version])
-
-  useEffect(() => {
-    if (!showMiniVideo || !miniVideoRef.current) return
-    const stream = call.remoteStream || activeLocalStream
-    if (stream) {
-      miniVideoRef.current.srcObject = stream
-      miniVideoRef.current.play?.().catch(() => {})
+    if (!el) return undefined
+    if (activeLocalStream && el.srcObject !== activeLocalStream) {
+      el.srcObject = activeLocalStream
+      el.play?.().catch(() => {})
     }
-  }, [showMiniVideo, call.remoteStream, activeLocalStream, version])
+    const handleLeavePip = () => {
+      setNativePip(false)
+      setMinimized(false)
+    }
+    const handleWebkitMode = () => {
+      const inPip = el.webkitPresentationMode === 'picture-in-picture'
+      setNativePip(inPip)
+      if (!inPip) setMinimized(false)
+    }
+    el.addEventListener('leavepictureinpicture', handleLeavePip)
+    el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
+    return () => {
+      el.removeEventListener('leavepictureinpicture', handleLeavePip)
+      el.removeEventListener('webkitpresentationmodechanged', handleWebkitMode)
+    }
+  }, [activeLocalStream, call.mode, version])
 
   useEffect(() => {
     if (call.incoming) return undefined
@@ -2956,37 +2970,64 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     return `${m}:${s}`
   }
 
-  const togglePip = async () => {
-    if (call.mode !== 'video') return
+  const expandCall = () => {
     if (document.pictureInPictureElement) {
-      try {
-        await document.exitPictureInPicture()
-        setNativePip(false)
-        return
-      } catch { /* ignore */ }
+      document.exitPictureInPicture().catch(() => {})
     }
-    const candidates = [remoteRef.current, localRef.current].filter(
-      (el) => el && el.tagName === 'VIDEO' && el.srcObject
-    )
-    for (const videoEl of candidates) {
+    if (remoteRef.current?.webkitPresentationMode === 'picture-in-picture') {
+      try { remoteRef.current.webkitSetPresentationMode('inline') } catch { /* ignore */ }
+    }
+    if (localRef.current?.webkitPresentationMode === 'picture-in-picture') {
+      try { localRef.current.webkitSetPresentationMode('inline') } catch { /* ignore */ }
+    }
+    setNativePip(false)
+    setMinimized(false)
+  }
+
+  // IMPORTANT: Call requestPictureInPicture synchronously inside the click handler
+  // (no `await` beforehand) so browsers preserve transient user activation.
+  const togglePip = () => {
+    if (call.mode !== 'video') return
+    if (document.pictureInPictureElement || nativePip) {
+      expandCall()
+      return
+    }
+    const target = remoteHasVideo && remoteRef.current?.tagName === 'VIDEO'
+      ? remoteRef.current
+      : localHasVideo && localRef.current?.tagName === 'VIDEO'
+        ? localRef.current
+        : null
+
+    if (target && document.pictureInPictureEnabled && typeof target.requestPictureInPicture === 'function') {
       try {
-        await videoEl.play?.().catch(() => {})
-        if (document.pictureInPictureEnabled && typeof videoEl.requestPictureInPicture === 'function') {
-          await videoEl.requestPictureInPicture()
+        const result = target.requestPictureInPicture()
+        if (result && typeof result.then === 'function') {
+          result
+            .then(() => { setNativePip(true); setMinimized(true) })
+            .catch(() => { setMinimized(true) })
+        } else {
           setNativePip(true)
-          return
+          setMinimized(true)
         }
-        if (typeof videoEl.webkitSetPresentationMode === 'function') {
-          videoEl.webkitSetPresentationMode('picture-in-picture')
-          setNativePip(true)
-          return
-        }
-      } catch { /* try next candidate or fall back to in-app floating video PiP */ }
+        return
+      } catch {
+        setMinimized(true)
+        return
+      }
+    }
+    if (target && typeof target.webkitSetPresentationMode === 'function') {
+      try {
+        target.webkitSetPresentationMode('picture-in-picture')
+        setNativePip(true)
+        setMinimized(true)
+        return
+      } catch { /* fall back to in-app floating video PiP */ }
     }
     setMinimized(true)
   }
 
   const startDrag = (event) => {
+    if (minimized) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
     dragRef.current = {
@@ -3013,13 +3054,14 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const endDrag = () => { dragRef.current = null }
 
   const startMiniDrag = (event) => {
-    if (event.target.closest('button')) return
+    if (!isMiniVideo || event.target.closest('button')) return
+    const rect = event.currentTarget.getBoundingClientRect()
     event.currentTarget.setPointerCapture?.(event.pointerId)
     miniDragRef.current = {
       startX: event.clientX,
       startY: event.clientY,
-      originX: miniPos.x,
-      originY: miniPos.y,
+      originX: rect.left,
+      originY: rect.top,
     }
   }
 
@@ -3028,8 +3070,8 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     const nextX = miniDragRef.current.originX + (event.clientX - miniDragRef.current.startX)
     const nextY = miniDragRef.current.originY + (event.clientY - miniDragRef.current.startY)
     setMiniPos({
-      x: Math.max(8, Math.min(nextX, Math.max(8, window.innerWidth - 152))),
-      y: Math.max(12, Math.min(nextY, Math.max(12, window.innerHeight - 210))),
+      x: Math.max(8, Math.min(nextX, Math.max(8, window.innerWidth - 156))),
+      y: Math.max(12, Math.min(nextY, Math.max(12, window.innerHeight - 216))),
     })
   }
 
@@ -3048,223 +3090,243 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const invitedIds = new Set([call.otherUserId, ...(call.participants || []).map((p) => p.id)])
   const invitableFriends = friends.filter((f) => nameOf(f).toLowerCase().includes(inviteQuery.toLowerCase()))
 
-  if (minimized) {
-    if (showMiniVideo) {
-      const showingRemote = Boolean(call.remoteStream)
-      return (
-        <div
-          className="call-mini-pip is-video"
-          style={{ left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto' }}
-          role="region"
-          aria-label="Minimized video call"
-          onPointerDown={startMiniDrag}
-          onPointerMove={moveMiniDrag}
-          onPointerUp={endMiniDrag}
-          onPointerCancel={endMiniDrag}
-        >
-          <video
-            ref={miniVideoRef}
-            className={!showingRemote && isFrontCam ? 'is-mirrored' : ''}
-            autoPlay
-            playsInline
-            muted={!showingRemote}
-          />
-          {!showingRemote && call.remoteStream && <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />}
-          <div className="call-mini-video-top">
-            <span>{statusText}</span>
-            <button type="button" className="call-mini-icon-btn" aria-label="Expand call" title="Expand call" onClick={() => setMinimized(false)}>
-              <Maximize2 size={13} />
-            </button>
-          </div>
-          <div className="call-mini-video-bottom">
-            <strong>{nameOf(call.person).split(' ')[0]}</strong>
-            <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
-              <PhoneOff size={13} />
-            </button>
-          </div>
-        </div>
-      )
-    }
-    return (
-      <div className="call-mini-pip card" role="region" aria-label="Minimized call">
-        <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />
-        <button type="button" className="call-mini-expand" onClick={() => setMinimized(false)}>
-          <Avatar profile={call.person} size="small" />
-          <div>
-            <strong>{nameOf(call.person)}</strong>
-            <small>{call.mode === 'video' ? 'Video' : 'Audio'} · {statusText}</small>
-          </div>
-        </button>
-        <button type="button" className="icon-btn tiny" aria-label="Expand call" title="Expand call" onClick={() => setMinimized(false)}>
-          <Maximize2 size={15} />
-        </button>
-        <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
-          <PhoneOff size={15} />
-        </button>
-      </div>
-    )
-  }
+  const miniInlineStyle = isMiniVideo && miniPos
+    ? { left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto', bottom: 'auto' }
+    : undefined
+
+  const rootClass = [
+    'call-fullscreen-overlay',
+    isMiniVideo ? 'is-mini-video' : '',
+    isMiniPill ? 'is-media-hidden' : '',
+  ].filter(Boolean).join(' ')
 
   return (
-    <div className="call-fullscreen-overlay" ref={stageRef} role="dialog" aria-modal="true" aria-label={`${call.mode} call`}>
-      {/* Full-bleed background remote video or audio avatar stage */}
-      <div className="call-fullscreen-stage">
-        {call.mode === 'video' && call.remoteStream ? (
-          <video className="call-remote-full" ref={remoteRef} autoPlay playsInline />
-        ) : (
-          <div className="call-audio-hero">
-            {call.remoteStream && <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />}
-            <Avatar profile={call.person} size="profile" />
-            <h2>{nameOf(call.person)}</h2>
-            <p>{call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}</p>
-          </div>
-        )}
-      </div>
-
-      {/* Draggable self-camera preview (mouse + touch) */}
-      {call.mode === 'video' && activeLocalStream && (
-        <div
-          className={`call-local-pip${call.cameraOff && !call.sharingScreen ? ' is-off' : ''}${isFrontCam ? ' is-front' : ''}`}
-          style={{ left: `${pipPos.x}px`, top: `${pipPos.y}px` }}
-          onPointerDown={startDrag}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          title="Drag to move your camera"
-        >
-          <video ref={localRef} autoPlay playsInline muted />
-          <span>{call.sharingScreen ? 'Screen' : call.cameraOff ? 'Cam off' : 'You'}</span>
-        </div>
-      )}
-
-      {/* Top HUD Bar — shows caller, type, live timer, switch camera/PiP (video only), and minimize */}
-      <header className="call-hud-top">
-        <div className="call-hud-identity">
-          <Avatar profile={call.person} size="small" />
-          <div>
-            <strong>{nameOf(call.person)}</strong>
-            <small>
-              <i className={call.connectionState === 'connected' ? 'live' : ''} />
-              {call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}
-              {call.sharingScreen ? ' · Sharing screen' : ''}
-            </small>
-          </div>
-        </div>
-        <div className="call-hud-actions">
-          {call.mode === 'video' && !call.incoming && !call.sharingScreen && (
-            <button
-              type="button"
-              className="call-hud-btn"
-              aria-label="Switch camera"
-              title="Switch camera"
-              onClick={onSwitchCamera}
-            >
-              <SwitchCamera size={18} />
-            </button>
-          )}
-          {call.mode === 'video' && !call.incoming && (
-            <button
-              type="button"
-              className={`call-hud-btn${nativePip ? ' active' : ''}`}
-              aria-label="Picture in Picture"
-              title="Picture in Picture"
-              onClick={togglePip}
-            >
-              <PictureInPicture2 size={18} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="call-hud-btn"
-            aria-label="Minimize call"
-            title="Minimize call"
-            onClick={() => setMinimized(true)}
-          >
-            <Minimize2 size={18} />
+    <>
+      {isMiniPill && (
+        <div className="call-mini-pip card" role="region" aria-label="Minimized call">
+          <button type="button" className="call-mini-expand" onClick={expandCall}>
+            <Avatar profile={call.person} size="small" />
+            <div>
+              <strong>{nameOf(call.person)}</strong>
+              <small>{nativePip ? 'PiP active' : call.mode === 'video' ? 'Video' : 'Audio'} · {statusText}</small>
+            </div>
+          </button>
+          <button type="button" className="icon-btn tiny" aria-label="Expand call" title="Expand call" onClick={expandCall}>
+            <Maximize2 size={15} />
+          </button>
+          <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
+            <PhoneOff size={15} />
           </button>
         </div>
-      </header>
-
-      {(call.participants || []).length > 0 && (
-        <div className="call-participants-bar floating">
-          {call.participants.map((p) => (
-            <span key={p.id} className="call-participant-chip">
-              <Avatar profile={p} size="tiny" /> {nameOf(p).split(' ')[0]}
-            </span>
-          ))}
-        </div>
       )}
 
-      {inviteOpen && !call.incoming && (
-        <div className="call-invite-drawer floating">
-          <div className="call-invite-head">
-            <strong>Add people to call</strong>
-            <button type="button" className="icon-btn tiny" onClick={() => setInviteOpen(false)}><X size={15} /></button>
-          </div>
-          <input
-            className="call-invite-search"
-            value={inviteQuery}
-            onChange={(e) => setInviteQuery(e.target.value)}
-            placeholder="Search friends…"
-          />
-          <div className="call-invite-list">
-            {invitableFriends.map((f) => {
-              const already = invitedIds.has(f.id)
-              return (
-                <div className="call-invite-row" key={f.id}>
-                  <Avatar profile={f} size="tiny" />
-                  <span>{nameOf(f)}</span>
-                  <button type="button" className="btn btn-primary btn-sm" disabled={already} onClick={() => onInvite(f)}>
-                    {already ? 'Invited' : 'Invite'}
-                  </button>
-                </div>
-              )
-            })}
-            {!invitableFriends.length && <p className="muted-note center">No friends available to invite.</p>}
-          </div>
-        </div>
-      )}
-
-      {/* Floating bottom controls dock */}
-      <footer className="call-hud-bottom">
-        <div className="call-controls-dock">
-          {call.incoming ? (
-            <>
-              <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
-                <span className="call-ctrl-circle"><PhoneOff size={22} /></span>
-                <small>Decline</small>
-              </button>
-              <button type="button" className="call-ctrl-btn accept" onClick={onAccept}>
-                <span className="call-ctrl-circle"><Phone size={22} /></span>
-                <small>Accept</small>
-              </button>
-            </>
+      <div
+        className={rootClass}
+        ref={stageRef}
+        style={miniInlineStyle}
+        role={minimized ? 'region' : 'dialog'}
+        aria-modal={!minimized}
+        aria-label={`${call.mode} call`}
+        onPointerDown={startMiniDrag}
+        onPointerMove={moveMiniDrag}
+        onPointerUp={endMiniDrag}
+        onPointerCancel={endMiniDrag}
+      >
+        {/* Persistent media stage — never unmounted during PiP/minimize */}
+        <div className="call-fullscreen-stage">
+          {call.mode === 'video' ? (
+            <video
+              className={`call-remote-full${!remoteHasVideo ? ' is-hidden' : ''}`}
+              ref={remoteRef}
+              autoPlay
+              playsInline
+            />
           ) : (
-            <>
-              <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => onToggleTrack('audio')}>
-                <span className="call-ctrl-circle">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
-                <small>{call.muted ? 'Unmute' : 'Mute'}</small>
-              </button>
-              <button type="button" className={`call-ctrl-btn${call.cameraOff ? ' active' : ''}`} onClick={() => onToggleTrack('video')}>
-                <span className="call-ctrl-circle">{call.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}</span>
-                <small>{call.mode === 'voice' ? 'Video' : call.cameraOff ? 'Cam off' : 'Cam on'}</small>
-              </button>
-              <button type="button" className={`call-ctrl-btn${call.sharingScreen ? ' sharing' : ''}`} onClick={onToggleScreenShare}>
-                <span className="call-ctrl-circle">{call.sharingScreen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}</span>
-                <small>{call.sharingScreen ? 'Stop' : 'Share'}</small>
-              </button>
-              <button type="button" className={`call-ctrl-btn${inviteOpen ? ' sharing' : ''}`} onClick={() => setInviteOpen((v) => !v)}>
-                <span className="call-ctrl-circle"><UserPlus size={20} /></span>
-                <small>Add</small>
-              </button>
-              <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
-                <span className="call-ctrl-circle"><PhoneOff size={20} /></span>
-                <small>End</small>
-              </button>
-            </>
+            <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />
+          )}
+          {!remoteHasVideo && !isMiniVideo && (
+            <div className="call-audio-hero">
+              <Avatar profile={call.person} size="profile" />
+              <h2>{nameOf(call.person)}</h2>
+              <p>{call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}</p>
+            </div>
           )}
         </div>
-      </footer>
-    </div>
+
+        {/* Persistent self-camera preview (draggable in full-screen; becomes main tile in mini-video if remote has no video) */}
+        {call.mode === 'video' && (
+          <div
+            className={[
+              'call-local-pip',
+              call.cameraOff && !call.sharingScreen ? 'is-off' : '',
+              isFrontCam ? 'is-front' : '',
+              isMiniVideo && !remoteHasVideo ? 'is-mini-hero' : '',
+              isMiniVideo && remoteHasVideo ? 'is-mini-hidden' : '',
+              !activeLocalStream ? 'is-mini-hidden' : '',
+            ].filter(Boolean).join(' ')}
+            style={isMiniVideo ? undefined : { left: `${pipPos.x}px`, top: `${pipPos.y}px` }}
+            onPointerDown={startDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            title="Drag to move your camera"
+          >
+            <video ref={localRef} autoPlay playsInline muted />
+            {!isMiniVideo && <span>{call.sharingScreen ? 'Screen' : call.cameraOff ? 'Cam off' : 'You'}</span>}
+          </div>
+        )}
+
+        {/* Compact overlays shown ONLY in floating in-app video PiP mode */}
+        {isMiniVideo && (
+          <>
+            <div className="call-mini-video-top">
+              <span>{statusText}</span>
+              <button type="button" className="call-mini-icon-btn" aria-label="Expand call" title="Expand call" onClick={expandCall}>
+                <Maximize2 size={13} />
+              </button>
+            </div>
+            <div className="call-mini-video-bottom">
+              <strong>{nameOf(call.person).split(' ')[0]}</strong>
+              <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
+                <PhoneOff size={13} />
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* Top HUD Bar — visible in full-screen mode only */}
+        {!minimized && !nativePip && (
+          <header className="call-hud-top">
+            <div className="call-hud-identity">
+              <Avatar profile={call.person} size="small" />
+              <div>
+                <strong>{nameOf(call.person)}</strong>
+                <small>
+                  <i className={call.connectionState === 'connected' ? 'live' : ''} />
+                  {call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}
+                  {call.sharingScreen ? ' · Sharing screen' : ''}
+                </small>
+              </div>
+            </div>
+            <div className="call-hud-actions">
+              {call.mode === 'video' && !call.incoming && !call.sharingScreen && (
+                <button
+                  type="button"
+                  className="call-hud-btn"
+                  aria-label="Switch camera"
+                  title="Switch camera"
+                  onClick={onSwitchCamera}
+                >
+                  <SwitchCamera size={18} />
+                </button>
+              )}
+              {call.mode === 'video' && !call.incoming && (
+                <button
+                  type="button"
+                  className={`call-hud-btn${nativePip ? ' active' : ''}`}
+                  aria-label="Picture in Picture"
+                  title="Picture in Picture"
+                  onClick={togglePip}
+                >
+                  <PictureInPicture2 size={18} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="call-hud-btn"
+                aria-label="Minimize call"
+                title="Minimize call"
+                onClick={() => setMinimized(true)}
+              >
+                <Minimize2 size={18} />
+              </button>
+            </div>
+          </header>
+        )}
+
+        {!minimized && !nativePip && (call.participants || []).length > 0 && (
+          <div className="call-participants-bar floating">
+            {call.participants.map((p) => (
+              <span key={p.id} className="call-participant-chip">
+                <Avatar profile={p} size="tiny" /> {nameOf(p).split(' ')[0]}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {!minimized && !nativePip && inviteOpen && !call.incoming && (
+          <div className="call-invite-drawer floating">
+            <div className="call-invite-head">
+              <strong>Add people to call</strong>
+              <button type="button" className="icon-btn tiny" onClick={() => setInviteOpen(false)}><X size={15} /></button>
+            </div>
+            <input
+              className="call-invite-search"
+              value={inviteQuery}
+              onChange={(e) => setInviteQuery(e.target.value)}
+              placeholder="Search friends…"
+            />
+            <div className="call-invite-list">
+              {invitableFriends.map((f) => {
+                const already = invitedIds.has(f.id)
+                return (
+                  <div className="call-invite-row" key={f.id}>
+                    <Avatar profile={f} size="tiny" />
+                    <span>{nameOf(f)}</span>
+                    <button type="button" className="btn btn-primary btn-sm" disabled={already} onClick={() => onInvite(f)}>
+                      {already ? 'Invited' : 'Invite'}
+                    </button>
+                  </div>
+                )
+              })}
+              {!invitableFriends.length && <p className="muted-note center">No friends available to invite.</p>}
+            </div>
+          </div>
+        )}
+
+        {/* Floating bottom controls dock — full-screen only */}
+        {!minimized && !nativePip && (
+          <footer className="call-hud-bottom">
+            <div className="call-controls-dock">
+              {call.incoming ? (
+                <>
+                  <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
+                    <span className="call-ctrl-circle"><PhoneOff size={22} /></span>
+                    <small>Decline</small>
+                  </button>
+                  <button type="button" className="call-ctrl-btn accept" onClick={onAccept}>
+                    <span className="call-ctrl-circle"><Phone size={22} /></span>
+                    <small>Accept</small>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => onToggleTrack('audio')}>
+                    <span className="call-ctrl-circle">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
+                    <small>{call.muted ? 'Unmute' : 'Mute'}</small>
+                  </button>
+                  <button type="button" className={`call-ctrl-btn${call.cameraOff ? ' active' : ''}`} onClick={() => onToggleTrack('video')}>
+                    <span className="call-ctrl-circle">{call.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}</span>
+                    <small>{call.mode === 'voice' ? 'Video' : call.cameraOff ? 'Cam off' : 'Cam on'}</small>
+                  </button>
+                  <button type="button" className={`call-ctrl-btn${call.sharingScreen ? ' sharing' : ''}`} onClick={onToggleScreenShare}>
+                    <span className="call-ctrl-circle">{call.sharingScreen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}</span>
+                    <small>{call.sharingScreen ? 'Stop' : 'Share'}</small>
+                  </button>
+                  <button type="button" className={`call-ctrl-btn${inviteOpen ? ' sharing' : ''}`} onClick={() => setInviteOpen((v) => !v)}>
+                    <span className="call-ctrl-circle"><UserPlus size={20} /></span>
+                    <small>Add</small>
+                  </button>
+                  <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
+                    <span className="call-ctrl-circle"><PhoneOff size={20} /></span>
+                    <small>End</small>
+                  </button>
+                </>
+              )}
+            </div>
+          </footer>
+        )}
+      </div>
+    </>
   )
 }
