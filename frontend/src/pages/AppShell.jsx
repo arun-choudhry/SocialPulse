@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
-  CircleHelp, Download, Film, Flag, Globe, Home, Image, Info, Lock, LogOut, Menu,
+  CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Menu,
   MessageCircle, Mic, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, Plus, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, X,
@@ -937,7 +937,41 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
 
   return (
     <div className="app-shell">
-      <header className="topbar">
+      <header className={`topbar${page === 'Feed' ? ' has-mobile-feed-bar' : ''}${page === 'Profile' ? ' has-mobile-profile-bar' : ''}`}>
+        {/* Mobile Feed Top Bar (matches Image 1 reference) */}
+        {page === 'Feed' && (
+          <div className="mobile-feed-topbar" aria-label="Feed header">
+            <button
+              type="button"
+              className="mobile-circle-btn"
+              aria-label="Create post"
+              onClick={() => document.getElementById('post-composer')?.focus()}
+            >
+              <Plus size={22} strokeWidth={2.2} />
+            </button>
+            <button
+              type="button"
+              className="mobile-feed-brand"
+              aria-label="Toggle menu"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+            >
+              <span>socialpulse<i>.</i></span>
+              <ChevronDown size={17} strokeWidth={2.3} />
+            </button>
+            <button
+              type="button"
+              className="mobile-circle-btn"
+              aria-label="Notifications"
+              onClick={() => onNavigate('/notifications')}
+            >
+              <Heart size={21} strokeWidth={2.1} />
+              {(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0 && (
+                <i className="mobile-pill-dot" />
+              )}
+            </button>
+          </div>
+        )}
+
         <div className="topbar-left">
           <button type="button" className="icon-btn mobile-menu-btn" onClick={() => setMobileMenuOpen((v) => !v)} aria-label="Toggle menu">
             <Menu size={20} />
@@ -1206,6 +1240,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   followersCount={myFollowers.length}
                   followingCount={myFollows.filter((f) => f.status === 'accepted').length}
                   friendsCount={acceptedFriends.length}
+                  hasAlerts={(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0}
                   onReload={() => loadData(false)}
                   onEditPost={editPost}
                   onDeletePost={requestDeletePost}
@@ -1674,15 +1709,17 @@ function StoriesStrip({ stories, profile, onCreate }) {
         <div className="stories-list">
           <div className="story-add">
             <button type="button" className="story-btn" onClick={() => ownGroup ? setViewer({ ...ownGroup, index: 0 }) : setCreateOpen(true)}>
-              <Avatar profile={profile} size="large" />
-              <span>Your story</span>
+              <span className={ownGroup ? 'story-ring' : 'story-own-wrap'}>
+                <Avatar profile={profile} size="large" />
+              </span>
+              <span className="story-name">Your story</span>
             </button>
-            <button type="button" className="story-plus" aria-label="Add story" onClick={() => setCreateOpen(true)}><Plus size={14} /></button>
+            <button type="button" className="story-plus" aria-label="Add story" onClick={() => setCreateOpen(true)}><Plus size={15} strokeWidth={2.8} /></button>
           </div>
           {groups.filter((g) => g.userId !== profile?.id).map((g) => (
             <button type="button" key={g.userId} className="story-btn" onClick={() => setViewer({ ...g, index: 0 })}>
-              <span className="story-ring"><Avatar profile={g.author} size="normal" /></span>
-              <span>{nameOf(g.author).split(' ')[0]}</span>
+              <span className="story-ring"><Avatar profile={g.author} size="large" /></span>
+              <span className="story-name">{g.author?.username || nameOf(g.author).split(' ')[0]}</span>
             </button>
           ))}
         </div>
@@ -2036,8 +2073,9 @@ function NotificationsView({ notifications, unreadCount, onMarkAllRead, onMarkRe
   )
 }
 
-function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
+function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount: _friendsCount, hasAlerts = false, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
   const [editing, setEditing] = useState(false)
+  const [tab, setTab] = useState('grid')
   const [editingPostId, setEditingPostId] = useState(null)
   const [editingPostBody, setEditingPostBody] = useState('')
   const [name, setName] = useState(profile?.displayName || '')
@@ -2080,84 +2118,173 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
     finally { setPhotoBusy(false) }
   }
 
+  const shareProfile = async () => {
+    const shareUrl = `${window.location.origin}/profile/${user.uid}`
+    try {
+      if (navigator.share) await navigator.share({ title: `${nameOf(profile)} on SocialPulse`, url: shareUrl })
+      else if (navigator.clipboard) { await navigator.clipboard.writeText(shareUrl); onFlash('Profile link copied!') }
+      else onFlash(shareUrl)
+    } catch { /* user cancelled share */ }
+  }
+
+  const videoPosts = posts.filter((p) => p.mediaType === 'video' && p.mediaUrl)
+  const visiblePosts = tab === 'reels' ? videoPosts : posts
+
   return (
-    <div className="stack-page">
-      <div className="card profile-hero-card">
-        <div className="profile-cover" />
-        <div className="profile-body">
-          <div className="profile-top-row">
+    <div className="stack-page profile-modern-page">
+      {/* Mobile Profile Top Bar (matches Image 2 reference) */}
+      <div className="profile-mobile-topbar">
+        <button type="button" className="icon-btn" aria-label="Create post" onClick={() => onNavigate('/feed')}>
+          <Plus size={24} strokeWidth={2.1} />
+        </button>
+        <button type="button" className="profile-handle-btn" onClick={() => onNavigate('/settings')}>
+          {profile?.isPrivate && <Lock size={15} strokeWidth={2.4} />}
+          <span>{profile?.username || nameOf(profile)}</span>
+          <ChevronDown size={15} />
+          {hasAlerts && <i className="handle-alert-dot" />}
+        </button>
+        <button type="button" className="icon-btn" aria-label="Settings and menu" onClick={() => onNavigate('/settings')}>
+          <Menu size={23} strokeWidth={2.1} />
+        </button>
+      </div>
+
+      <section className="card profile-modern-card">
+        <div className="profile-modern-top">
+          <div className="profile-avatar-stack">
+            <button type="button" className="profile-note-bubble" onClick={() => setEditing(true)} title="Update your note">
+              {profile?.statusText ? profile.statusText : 'Note…'}
+            </button>
             <button type="button" className="avatar-link" onClick={() => profile?.avatarUrl && onPreviewPhoto(profile.avatarUrl)}>
               <Avatar profile={profile} size="profile" />
             </button>
-            <div className="profile-cta-row">
-              <label className="btn btn-secondary btn-sm">
-                <Camera size={15} /> {photoBusy ? 'Uploading…' : 'Photo'}
-                <input type="file" hidden accept="image/*" disabled={photoBusy} onChange={(e) => uploadPhoto(e.target.files?.[0])} />
-              </label>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing((v) => !v)}>{editing ? 'Cancel' : 'Edit profile'}</button>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('/settings')}><Settings size={15} /> Settings</button>
+            <label className="profile-avatar-plus" title={photoBusy ? 'Uploading…' : 'Change profile photo'}>
+              <Plus size={15} strokeWidth={2.8} />
+              <input type="file" hidden accept="image/*" disabled={photoBusy} onChange={(e) => uploadPhoto(e.target.files?.[0])} />
+            </label>
+          </div>
+
+          <div className="profile-identity-stats">
+            <h2 className="profile-display-name">{nameOf(profile)}</h2>
+            <div className="profile-triple-stats">
+              <button type="button" onClick={() => setTab('grid')}><strong>{posts.length}</strong><span>posts</span></button>
+              <button type="button" onClick={() => onNavigate('/friends')}><strong>{followersCount}</strong><span>followers</span></button>
+              <button type="button" onClick={() => onNavigate('/friends')}><strong>{followingCount}</strong><span>following</span></button>
             </div>
           </div>
-          <h2>{nameOf(profile)}</h2>
-          <small className="handle">@{profile?.username}{profile?.isPrivate ? ' · 🔒 Private' : ''}</small>
-          {profile?.statusText && <span className="pill-badge" style={{ marginTop: 8 }}>{profile.statusText}</span>}
-          {profile?.headline && <p className="headline">{profile.headline}</p>}
-          <p className="bio">{profile?.bio || 'Add a short bio so people can get to know you.'}</p>
-          <div className="profile-stats-bar">
-            <span><strong>{posts.length}</strong> posts</span>
-            <span><strong>{friendsCount}</strong> friends</span>
-            <span><strong>{followersCount}</strong> followers</span>
-            <span><strong>{followingCount}</strong> following</span>
-          </div>
-          {profile?.website && safeHttpsMediaUrl(profile.website) && <a className="text-link" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>}
-
-          {editing && (
-            <form className="stacked-form edit-profile-box" onSubmit={save}>
-              <div className="form-grid-2">
-                <label className="field"><span>Display name</span><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={80} /></label>
-                <label className="field"><span>Status</span><input value={status} onChange={(e) => setStatus(e.target.value)} maxLength={80} placeholder="What are you up to?" /></label>
-                <label className="field"><span>Headline</span><input value={headline} onChange={(e) => setHeadline(e.target.value)} maxLength={120} /></label>
-                <label className="field"><span>Location</span><input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={80} /></label>
-              </div>
-              <label className="field"><span>Bio</span><textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={180} rows={3} /></label>
-              <label className="field"><span>Website (HTTPS)</span><input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" /></label>
-              <button type="submit" className="btn btn-primary">Save profile</button>
-            </form>
-          )}
         </div>
+
+        {(profile?.headline || profile?.bio || profile?.location || profile?.website) && (
+          <div className="profile-modern-bio">
+            {profile?.headline && <strong>{profile.headline}</strong>}
+            {profile?.bio && <p>{profile.bio}</p>}
+            {profile?.location && <small>{profile.location}</small>}
+            {profile?.website && safeHttpsMediaUrl(profile.website) && (
+              <a className="text-link" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>
+            )}
+          </div>
+        )}
+
+        <div className="profile-action-row">
+          <button type="button" className="profile-pill-btn" onClick={() => setEditing((v) => !v)}>
+            {editing ? 'Cancel' : 'Edit profile'}
+          </button>
+          <button type="button" className="profile-pill-btn" onClick={shareProfile}>
+            Share profile
+          </button>
+          <button type="button" className="profile-pill-btn icon-only" aria-label="Discover people" onClick={() => onNavigate('/friends')}>
+            <UserPlus size={17} />
+          </button>
+        </div>
+
+        {editing && (
+          <form className="stacked-form edit-profile-box" onSubmit={save}>
+            <div className="form-grid-2">
+              <label className="field"><span>Display name</span><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={80} /></label>
+              <label className="field"><span>Note / Status</span><input value={status} onChange={(e) => setStatus(e.target.value)} maxLength={80} placeholder="What are you up to?" /></label>
+              <label className="field"><span>Headline</span><input value={headline} onChange={(e) => setHeadline(e.target.value)} maxLength={120} /></label>
+              <label className="field"><span>Location</span><input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={80} /></label>
+            </div>
+            <label className="field"><span>Bio</span><textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={180} rows={3} /></label>
+            <label className="field"><span>Website (HTTPS)</span><input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" /></label>
+            <button type="submit" className="btn btn-primary">Save profile</button>
+          </form>
+        )}
+      </section>
+
+      {/* 4-Icon Profile Content Tabs (Grid / Reels / Saved / List) */}
+      <div className="profile-icon-tabs" role="tablist" aria-label="Profile content">
+        <button type="button" role="tab" aria-selected={tab === 'grid'} aria-label="Posts grid" className={tab === 'grid' ? 'active' : ''} onClick={() => setTab('grid')}>
+          <Grid3X3 size={22} />
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'reels'} aria-label="Reels" className={tab === 'reels' ? 'active' : ''} onClick={() => setTab('reels')}>
+          <Film size={22} />
+        </button>
+        <button type="button" role="tab" aria-selected={false} aria-label="Saved posts" onClick={() => onNavigate('/saved')}>
+          <Bookmark size={22} />
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'list'} aria-label="Manage posts" className={tab === 'list' ? 'active' : ''} onClick={() => setTab('list')}>
+          <List size={22} />
+        </button>
       </div>
 
-      <h3>Your posts ({posts.length})</h3>
-      {posts.map((post) => (
-        <article className="card saved-post-card" key={post.id}>
-          <div className="saved-meta">
-            <small>{dateLabel(post.createdAt)}{post.editedAt ? ' · edited' : ''}</small>
-            <div className="table-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingPostId(post.id); setEditingPostBody(post.body || '') }}>Edit</button>
-              <button type="button" className="btn btn-danger btn-sm" onClick={() => onDeletePost(post.id)}>Delete</button>
-            </div>
-          </div>
-          {editingPostId === post.id ? (
-            <form
-              className="post-edit-form"
-              onSubmit={async (e) => {
-                e.preventDefault()
-                const ok = await onEditPost(post.id, editingPostBody)
-                if (ok) { setEditingPostId(null); setEditingPostBody('') }
-              }}
-            >
-              <textarea value={editingPostBody} onChange={(e) => setEditingPostBody(e.target.value)} maxLength={5000} rows={3} autoFocus aria-label="Edit post text" />
-              <div className="edit-actions">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingPostId(null)}>Cancel</button>
-                <button type="submit" className="btn btn-primary btn-sm">Save changes</button>
+      {tab === 'list' ? (
+        posts.length ? posts.map((post) => (
+          <article className="card saved-post-card" key={post.id}>
+            <div className="saved-meta">
+              <small>{dateLabel(post.createdAt)}{post.editedAt ? ' · edited' : ''}</small>
+              <div className="table-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setEditingPostId(post.id); setEditingPostBody(post.body || '') }}>Edit</button>
+                <button type="button" className="btn btn-danger btn-sm" onClick={() => onDeletePost(post.id)}>Delete</button>
               </div>
-            </form>
-          ) : (
-            post.body && <p>{post.body}</p>
-          )}
-          {post.mediaUrl && (post.mediaType === 'video' ? <video src={post.mediaUrl} controls className="saved-thumb" /> : <img src={post.mediaUrl} alt="Your post" className="saved-thumb" loading="lazy" />)}
-        </article>
-      ))}
+            </div>
+            {editingPostId === post.id ? (
+              <form
+                className="post-edit-form"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  const ok = await onEditPost(post.id, editingPostBody)
+                  if (ok) { setEditingPostId(null); setEditingPostBody('') }
+                }}
+              >
+                <textarea value={editingPostBody} onChange={(e) => setEditingPostBody(e.target.value)} maxLength={5000} rows={3} autoFocus aria-label="Edit post text" />
+                <div className="edit-actions">
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditingPostId(null)}>Cancel</button>
+                  <button type="submit" className="btn btn-primary btn-sm">Save changes</button>
+                </div>
+              </form>
+            ) : (
+              post.body && <p>{post.body}</p>
+            )}
+            {post.mediaUrl && (post.mediaType === 'video' ? <video src={post.mediaUrl} controls className="saved-thumb" /> : <img src={post.mediaUrl} alt="Your post" className="saved-thumb" loading="lazy" />)}
+          </article>
+        )) : <EmptyState icon={<Camera size={22} />} title="No posts yet" text="Share a photo, reel, or update from your Feed." action="Create post" onAction={() => onNavigate('/feed')} />
+      ) : visiblePosts.length ? (
+        <div className="profile-media-grid">
+          {visiblePosts.map((post) => (
+            <button
+              type="button"
+              key={post.id}
+              className="profile-grid-tile"
+              onClick={() => post.mediaUrl && post.mediaType !== 'video' ? onPreviewPhoto(post.mediaUrl) : setTab('list')}
+            >
+              {post.mediaUrl ? (
+                post.mediaType === 'video' ? (
+                  <>
+                    <video src={post.mediaUrl} muted playsInline preload="metadata" />
+                    <span className="tile-badge"><Film size={13} /></span>
+                  </>
+                ) : (
+                  <img src={post.mediaUrl} alt={post.body || 'Post'} loading="lazy" />
+                )
+              ) : (
+                <span className="tile-text">{(post.body || '').slice(0, 90)}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <EmptyState icon={tab === 'reels' ? <Film size={22} /> : <Grid3X3 size={22} />} title={tab === 'reels' ? 'No reels yet' : 'No posts yet'} text="Share moments from your Feed to fill your profile grid." action="Create post" onAction={() => onNavigate('/feed')} />
+      )}
     </div>
   )
 }
