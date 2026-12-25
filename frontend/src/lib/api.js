@@ -2,20 +2,42 @@ const configuredBase = import.meta.env.VITE_API_BASE_URL?.trim()
 export const apiConfigured = Boolean(configuredBase)
 const apiBase = configuredBase ? configuredBase.replace(/\/+$/, '') : ''
 const tokenKey = 'socialpulse.session'
+const persistKey = 'socialpulse.persist'
 
 export function sessionToken() {
-  try { return window.sessionStorage.getItem(tokenKey) || '' } catch { return '' }
+  try {
+    return window.localStorage.getItem(tokenKey) || window.sessionStorage.getItem(tokenKey) || ''
+  } catch {
+    return ''
+  }
 }
 
-export function storeSessionToken(token) {
+export function storeSessionToken(token, rememberMe = true) {
   try {
-    if (token) window.sessionStorage.setItem(tokenKey, token)
-    else window.sessionStorage.removeItem(tokenKey)
-  } catch { /* Private browsing may disable storage; the current in-memory session still works. */ }
+    if (!token) {
+      window.localStorage.removeItem(tokenKey)
+      window.sessionStorage.removeItem(tokenKey)
+      window.localStorage.removeItem(persistKey)
+      return
+    }
+    if (rememberMe) {
+      window.localStorage.setItem(tokenKey, token)
+      window.localStorage.setItem(persistKey, '1')
+      window.sessionStorage.removeItem(tokenKey)
+    } else {
+      window.sessionStorage.setItem(tokenKey, token)
+      window.localStorage.removeItem(tokenKey)
+      window.localStorage.removeItem(persistKey)
+    }
+  } catch {
+    // Private browsing may restrict storage; in-memory session still works for the current tab.
+  }
 }
 
 export async function apiRequest(path, options = {}) {
-  if (!apiConfigured) throw new Error('Set VITE_API_BASE_URL to your SocialPulse Spring API URL, then rebuild the frontend.')
+  if (!apiConfigured) {
+    throw new Error('Set VITE_API_BASE_URL to your SocialPulse Spring API URL, then rebuild the frontend.')
+  }
   const url = new URL(`${apiBase}${path}`, window.location.origin)
   if (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') {
     throw new Error('The SocialPulse API must use HTTPS outside local development.')
@@ -41,6 +63,7 @@ export async function apiRequest(path, options = {}) {
     const error = new Error(result.message || 'The SocialPulse API request failed.')
     error.status = response.status
     if (response.status === 401) error.code = 'auth/invalid-credential'
+    if (response.status === 403) error.code = 'permission-denied'
     if (response.status === 429) error.code = 'auth/too-many-requests'
     throw error
   }

@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /privacy
+Allow: /terms
+Allow: /guidelines
+Allow: /support
+Allow: /grievance
+Disallow: /admin/
+Disallow: /api/
+
+Sitemap: https://socialpulse-hub.web.app/sitemap.xml

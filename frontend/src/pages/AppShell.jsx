@@ -1,0 +1,2250 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowRight, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
+  CircleHelp, Download, Film, Flag, Globe, Home, Image, Info, Lock, LogOut, Menu,
+  MessageCircle, Mic, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, Plus, Search,
+  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, ThumbsUp, Trash2,
+  UserCheck, UserPlus, UserRound, Users, Video, X,
+} from 'lucide-react'
+import {
+  changePassword, deleteAccount, requestEmailVerification, signOut, updateProfile,
+} from '../lib/auth'
+import {
+  addDoc, batchHydratePosts, collection, db, deleteDoc, deleteField, doc, endAt,
+  getCountFromServer, getDoc, getDocs, limit, onSnapshot, orderBy, query,
+  serverTimestamp, setDoc, startAfter, startAt, Timestamp, updateDoc, where,
+} from '../lib/documentDb'
+import { uploadCloudinaryFile } from '../lib/cloudinary'
+import { apiRequest } from '../lib/api'
+import {
+  asProfile, COMMENT_PAGE_SIZE, dateLabel, emojiFor, FEED_PAGE_SIZE, friendlyError,
+  mediaKindForFile, nameOf, normalizeDisplayName, pairId, reactionOptions,
+  safeHttpsMediaUrl, safeWebsiteValue, shapeProfile, timestampDate, videoDurationOf,
+} from '../lib/utils'
+import { Avatar, Brand, ConfirmModal, EmptyState, FeedSkeleton, useObjectUrl } from '../components/UI'
+import { ReportModal } from '../components/ReportModal'
+
+function pageFromPath(pathname) {
+  if (pathname.startsWith('/profile/')) return 'UserProfile'
+  const seg = pathname.split('/')[1] || 'feed'
+  const map = {
+    feed: 'Feed', reels: 'Reels', friends: 'Friends', messages: 'Messages', calls: 'Calls',
+    saved: 'Saved', profile: 'Profile', notifications: 'Notifications', search: 'Search',
+    settings: 'Settings', 'privacy-settings': 'Settings',
+  }
+  return map[seg] || 'Feed'
+}
+
+export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleTheme }) {
+  const page = pageFromPath(pathname)
+  const viewingUserId = page === 'UserProfile' ? pathname.split('/')[2] : null
+
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [profile, setProfile] = useState(null)
+  const [profiles, setProfiles] = useState([])
+  const [searchMatches, setSearchMatches] = useState([])
+  const [posts, setPosts] = useState([])
+  const [myPosts, setMyPosts] = useState([])
+  const [savedPosts, setSavedPosts] = useState([])
+  const [reels, setReels] = useState([])
+  const [stories, setStories] = useState([])
+  const [feedHasMore, setFeedHasMore] = useState(false)
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false)
+  const [commentLoading, setCommentLoading] = useState({})
+  const [friendRequests, setFriendRequests] = useState([])
+  const [follows, setFollows] = useState([])
+  const [blocks, setBlocks] = useState([])
+  const [conversations, setConversations] = useState([])
+  const [savedIds, setSavedIds] = useState([])
+  const [notifications, setNotifications] = useState([])
+  const [unreadNotifications, setUnreadNotifications] = useState(0)
+  const [activeConversation, setActiveConversation] = useState(null)
+  const [messages, setMessages] = useState([])
+  const [unreadByConv, setUnreadByConv] = useState({})
+  const [viewOncePhoto, setViewOncePhoto] = useState(null)
+  const [imagePreviewUrl, setImagePreviewUrl] = useState('')
+  const [messagesHasMore, setMessagesHasMore] = useState(false)
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false)
+  const [composer, setComposer] = useState('')
+  const [postVisibility, setPostVisibility] = useState('public')
+  const [postMediaFile, setPostMediaFile] = useState(null)
+  const [postGifUrl, setPostGifUrl] = useState('')
+  const [commentDrafts, setCommentDrafts] = useState({})
+  const [expanded, setExpanded] = useState({})
+  const [search, setSearch] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [loadingData, setLoadingData] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [call, setCall] = useState(null)
+  const [callVersion, setCallVersion] = useState(0)
+  const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [reportTarget, setReportTarget] = useState(null)
+  const [confirmState, setConfirmState] = useState(null)
+
+  const feedCursorRef = useRef(null)
+  const commentCursorsRef = useRef(new Map())
+  const messageCursorsRef = useRef(new Map())
+  const activeMessageConversationRef = useRef(null)
+  const profileMap = useMemo(() => new Map([...profiles, ...searchMatches].map((item) => [item.id, item])), [profiles, searchMatches])
+  const blockedIds = useMemo(() => new Set(blocks.map((b) => b.blockedId)), [blocks])
+  const acceptedFriends = useMemo(() => friendRequests.filter((row) => row.status === 'accepted').map((row) => row.requesterId === user.uid ? row.addresseeId : row.requesterId), [friendRequests, user.uid])
+  const inboundRequests = useMemo(() => friendRequests.filter((row) => row.status === 'pending' && row.addresseeId === user.uid), [friendRequests, user.uid])
+  const outboundRequests = useMemo(() => friendRequests.filter((row) => row.status === 'pending' && row.requesterId === user.uid), [friendRequests, user.uid])
+  const myFollows = useMemo(() => follows.filter((f) => f.followerId === user.uid), [follows, user.uid])
+  const myFollowers = useMemo(() => follows.filter((f) => f.followingId === user.uid && f.status === 'accepted'), [follows, user.uid])
+  const inboundFollowRequests = useMemo(() => follows.filter((f) => f.followingId === user.uid && f.status === 'pending'), [follows, user.uid])
+  const suggestedPeople = useMemo(() => profiles.filter((item) => item.id !== user.uid && !blockedIds.has(item.id) && !acceptedFriends.includes(item.id) && !inboundRequests.some((r) => r.requesterId === item.id) && !outboundRequests.some((r) => r.addresseeId === item.id)), [profiles, user.uid, blockedIds, acceptedFriends, inboundRequests, outboundRequests])
+  const totalUnreadMessages = useMemo(() => Object.values(unreadByConv).reduce((sum, n) => sum + n, 0), [unreadByConv])
+
+  const profileMapRef = useRef(profileMap)
+  const callRef = useRef(null)
+  const peerRef = useRef(null)
+  const localStreamRef = useRef(null)
+  const remoteStreamRef = useRef(null)
+  const pendingIceRef = useRef(new Map())
+  const processedSignalsRef = useRef(new Set())
+  profileMapRef.current = profileMap
+  callRef.current = call
+
+  const pushNotification = useCallback((recipientId, type, title, body, targetType, targetId) => {
+    if (!recipientId || recipientId === user.uid) return
+    apiRequest('/api/notifications', {
+      method: 'POST',
+      body: { recipientId, type, title, body, targetType, targetId },
+    }).catch(() => {})
+  }, [user.uid])
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const res = await apiRequest('/api/notifications?limit=40')
+      setNotifications(res.notifications || [])
+      setUnreadNotifications(Number(res.unreadCount) || 0)
+    } catch { /* silent background poll */ }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    apiRequest('/api/admin/access')
+      .then((res) => { if (active) setIsAdmin(Boolean(res.allowed)) })
+      .catch(() => { if (active) setIsAdmin(false) })
+    return () => { active = false }
+  }, [user.uid])
+
+  useEffect(() => {
+    if (!viewOncePhoto) return undefined
+    const timer = setTimeout(() => setViewOncePhoto(null), 15000)
+    return () => clearTimeout(timer)
+  }, [viewOncePhoto])
+
+  const ensureProfile = useCallback(async () => {
+    const profileRef = doc(db, 'profiles', user.uid)
+    const existing = await getDoc(profileRef)
+    if (existing.exists()) {
+      const data = existing.data()
+      return shapeProfile(existing.id, data)
+    }
+    const rawName = user.displayName || user.email?.split('@')[0] || 'Member'
+    const safeName = normalizeDisplayName(rawName).slice(0, 80) || 'Member'
+    const username = `${(user.email?.split('@')[0] || 'member').toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'member'}_${user.uid.slice(0, 7)}`
+    const created = {
+      uid: user.uid, displayName: safeName, displayNameKey: safeName.toLowerCase(),
+      username, usernameKey: username.toLowerCase(), bio: '', headline: '', location: '', website: '', statusText: '',
+      isPrivate: false, messagePrivacy: 'friends', showActivity: true, createdAt: serverTimestamp(),
+    }
+    await setDoc(profileRef, created)
+    return shapeProfile(user.uid, created)
+  }, [user.uid, user.displayName, user.email])
+
+  /** Uses single /api/data/batch-hydrate call instead of 80+ N+1 queries! */
+  const hydratePosts = useCallback(async (postsRaw, profileRows, myProfile) => {
+    const missingProfiles = [...new Set(postsRaw.map((post) => post.userId))].filter((id) => !profileRows.has(id))
+    const fetchedProfiles = await Promise.all(missingProfiles.map((id) => getDoc(doc(db, 'profiles', id)).then(asProfile).catch(() => null)))
+    fetchedProfiles.filter(Boolean).forEach((item) => profileRows.set(item.id, item))
+
+    const engagementMap = await batchHydratePosts(postsRaw.map((p) => p.id)).catch(() => ({}))
+    return postsRaw.map((post) => {
+      const eng = engagementMap[post.id] || { reactionCount: 0, mine: null, reactions: [], commentCount: 0 }
+      return {
+        ...post,
+        author: profileRows.get(post.userId),
+        myProfile,
+        reactions: eng.reactions || [],
+        reactionCount: Number(eng.reactionCount) || 0,
+        mine: eng.mine || null,
+        comments: [],
+        commentsLoaded: false,
+        commentCount: Number(eng.commentCount) || 0,
+      }
+    })
+  }, [])
+
+  const loadData = useCallback(async (showLoading = true) => {
+    if (showLoading) { setLoadingData(true); setLoadError('') }
+    try {
+      const [
+        myProfile, postSnapshot, ownPostSnapshot, sentSnapshot, receivedSnapshot,
+        followSnap, blockSnap, conversationSnapshot, savedSnapshot, peopleSnapshot,
+        storySnapshot, reelSnapshot,
+      ] = await Promise.all([
+        ensureProfile(),
+        getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(FEED_PAGE_SIZE))),
+        getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), orderBy('createdAt', 'desc'), limit(100))),
+        getDocs(query(collection(db, 'friendRequests'), where('requesterId', '==', user.uid), limit(200))),
+        getDocs(query(collection(db, 'friendRequests'), where('addresseeId', '==', user.uid), limit(200))),
+        getDocs(query(collection(db, 'follows'), limit(300))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'blocks'), limit(200))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'conversations'), where('userIds', 'array-contains', user.uid), limit(100))),
+        getDocs(query(collection(db, 'profiles', user.uid, 'savedPosts'), orderBy('savedAt', 'desc'), limit(200))),
+        getDocs(query(collection(db, 'profiles'), orderBy('createdAt', 'desc'), limit(60))),
+        getDocs(query(collection(db, 'stories'), where('expiresAt', '>', Timestamp.now()), orderBy('expiresAt', 'asc'), limit(100))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'posts'), where('mediaType', '==', 'video'), limit(50))).catch(() => ({ docs: [] })),
+      ])
+
+      const allRequests = [...sentSnapshot.docs, ...receivedSnapshot.docs].map((s) => ({ id: s.id, ...s.data() }))
+      const profileRows = new Map(peopleSnapshot.docs.map((s) => [s.id, shapeProfile(s.id, s.data())]))
+      profileRows.set(myProfile.id, myProfile)
+
+      const postsRaw = postSnapshot.docs.map((s) => ({ id: s.id, ...s.data() }))
+      const ownPostsRaw = ownPostSnapshot.docs.map((s) => ({ id: s.id, ...s.data(), author: myProfile }))
+      const conversationsRaw = conversationSnapshot.docs.map((s) => ({ id: s.id, ...s.data() }))
+
+      const linkedIds = [...new Set([
+        ...allRequests.flatMap((r) => [r.requesterId, r.addresseeId]),
+        ...conversationsRaw.flatMap((r) => r.userIds || []),
+      ])].filter((id) => id !== user.uid && !profileRows.has(id))
+      const linkedProfiles = await Promise.all(linkedIds.map((id) => getDoc(doc(db, 'profiles', id)).then(asProfile).catch(() => null)))
+      linkedProfiles.filter(Boolean).forEach((item) => profileRows.set(item.id, item))
+
+      const [shapedPosts, shapedReels] = await Promise.all([
+        hydratePosts(postsRaw, profileRows, myProfile),
+        hydratePosts(reelSnapshot.docs.map((s) => ({ id: s.id, ...s.data() })), profileRows, myProfile),
+      ])
+
+      const requestsById = new Map(allRequests.map((item) => [item.id, item]))
+      const mappedConversations = conversationsRaw
+        .map((c) => ({ ...c, person: profileRows.get((c.userIds || []).find((id) => id !== user.uid)) }))
+        .sort((a, b) => (timestampDate(b.createdAt)?.getTime() || 0) - (timestampDate(a.createdAt)?.getTime() || 0))
+
+      setProfile(myProfile)
+      setProfiles([...profileRows.values()])
+      setMyPosts(ownPostsRaw)
+      setReels(shapedReels.sort((a, b) => (timestampDate(b.createdAt)?.getTime() || 0) - (timestampDate(a.createdAt)?.getTime() || 0)))
+      setStories(storySnapshot.docs.map((s) => ({ id: s.id, ...s.data(), author: profileRows.get(s.data().userId) || null })))
+
+      if (showLoading) {
+        feedCursorRef.current = postSnapshot.docs.at(-1) || null
+        setFeedHasMore(postSnapshot.docs.length === FEED_PAGE_SIZE)
+        setPosts(shapedPosts)
+      } else {
+        setPosts((current) => {
+          const refreshedIds = new Set(shapedPosts.map((p) => p.id))
+          const byId = new Map(current.map((p) => [p.id, p]))
+          const refreshed = shapedPosts.map((p) => {
+            const old = byId.get(p.id)
+            return old?.commentsLoaded ? { ...p, comments: old.comments, commentsLoaded: true, commentsHasMore: old.commentsHasMore } : p
+          })
+          return [...refreshed, ...current.filter((p) => !refreshedIds.has(p.id))]
+        })
+      }
+      setFriendRequests([...requestsById.values()])
+      setFollows(followSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
+      setBlocks(blockSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
+      setConversations(mappedConversations)
+      setSavedIds(savedSnapshot.docs.map((s) => s.id))
+      await loadNotifications()
+    } catch (error) {
+      const msg = friendlyError(error)
+      if (showLoading) setLoadError(msg)
+      else onFlash(msg, 'error')
+    } finally {
+      if (showLoading) setLoadingData(false)
+    }
+  }, [user.uid, ensureProfile, hydratePosts, loadNotifications, onFlash])
+
+  // Load saved posts reliably by ID (fixes bug F4 where older saved posts vanished!)
+  useEffect(() => {
+    if (page !== 'Saved' || !savedIds.length) { if (page === 'Saved') setSavedPosts([]); return }
+    let active = true
+    Promise.all(savedIds.map((id) => getDoc(doc(db, 'posts', id)).catch(() => null)))
+      .then((snaps) => {
+        if (!active) return
+        const found = snaps.filter((s) => s?.exists?.()).map((s) => ({
+          id: s.id, ...s.data(), author: profileMapRef.current.get(s.data().userId),
+        }))
+        setSavedPosts(found)
+      })
+    return () => { active = false }
+  }, [page, savedIds])
+
+  useEffect(() => { loadData(true) }, [loadData])
+
+  // Periodic background refresh for notifications & unread message counts (visibility-aware)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) loadNotifications()
+    }, 15000)
+    return () => window.clearInterval(timer)
+  }, [loadNotifications])
+
+  useEffect(() => {
+    const watch = (source) => {
+      let initial = true
+      return onSnapshot(source, () => {
+        if (initial) { initial = false; return }
+        loadData(false)
+      }, () => {})
+    }
+    const unsubs = [
+      watch(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(FEED_PAGE_SIZE))),
+      watch(query(collection(db, 'friendRequests'), where('addresseeId', '==', user.uid), limit(100))),
+      watch(query(collection(db, 'conversations'), where('userIds', 'array-contains', user.uid), limit(100))),
+    ]
+    return () => unsubs.forEach((u) => u())
+  }, [loadData, user.uid])
+
+  // Search members with debounce
+  useEffect(() => {
+    const term = search.trim().toLowerCase()
+    if (term.length < 2) { setSearchMatches([]); return undefined }
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        const [byUsername, byName] = await Promise.all([
+          getDocs(query(collection(db, 'profiles'), orderBy('usernameKey'), startAt(term), endAt(`${term}\uf8ff`), limit(15))),
+          getDocs(query(collection(db, 'profiles'), orderBy('displayNameKey'), startAt(term), endAt(`${term}\uf8ff`), limit(15))),
+        ])
+        if (cancelled) return
+        const matches = new Map([...byUsername.docs, ...byName.docs].map((item) => [item.id, shapeProfile(item.id, item.data())]))
+        setSearchMatches([...matches.values()])
+      } catch { /* ignore transient search errors */ }
+    }, 220)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [search])
+
+  const loadMorePosts = async () => {
+    if (loadingMorePosts || !feedHasMore || !feedCursorRef.current) return
+    setLoadingMorePosts(true)
+    try {
+      const snapshot = await getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), startAfter(feedCursorRef.current), limit(FEED_PAGE_SIZE)))
+      const profileRows = new Map(profiles.map((i) => [i.id, i]))
+      if (profile) profileRows.set(profile.id, profile)
+      const hydrated = await hydratePosts(snapshot.docs.map((i) => ({ id: i.id, ...i.data() })), profileRows, profile)
+      setPosts((current) => [...current, ...hydrated.filter((p) => !current.some((i) => i.id === p.id))])
+      if (snapshot.docs.length) feedCursorRef.current = snapshot.docs.at(-1)
+      setFeedHasMore(snapshot.docs.length === FEED_PAGE_SIZE)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+    finally { setLoadingMorePosts(false) }
+  }
+
+  const loadComments = useCallback(async (postId, append = false) => {
+    setCommentLoading((c) => ({ ...c, [postId]: true }))
+    try {
+      const commentsPath = collection(db, 'posts', postId, 'comments')
+      const cursor = append ? commentCursorsRef.current.get(postId) : null
+      const q = cursor
+        ? query(commentsPath, orderBy('createdAt', 'desc'), startAfter(cursor), limit(COMMENT_PAGE_SIZE + 1))
+        : query(commentsPath, orderBy('createdAt', 'desc'), limit(COMMENT_PAGE_SIZE + 1))
+      const [snapshot, countSnapshot] = await Promise.all([getDocs(q), getCountFromServer(commentsPath)])
+      const visible = snapshot.docs.slice(0, COMMENT_PAGE_SIZE)
+      if (visible.length) commentCursorsRef.current.set(postId, visible.at(-1))
+      const comments = await Promise.all(visible.map(async (item) => {
+        const row = { id: item.id, ...item.data() }
+        const reactionsPath = collection(db, 'posts', postId, 'comments', row.id, 'reactions')
+        const [rc, mine] = await Promise.all([
+          getCountFromServer(reactionsPath),
+          getDoc(doc(db, 'posts', postId, 'comments', row.id, 'reactions', user.uid)),
+        ])
+        return {
+          ...row,
+          author: profileMapRef.current.get(row.userId),
+          reactionCount: rc.data().count,
+          mine: mine.exists() ? mine.data().kind : null,
+        }
+      }))
+      comments.reverse()
+      setPosts((current) => current.map((post) => post.id !== postId ? post : {
+        ...post,
+        comments: append ? [...comments, ...post.comments].filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i) : comments,
+        commentsLoaded: true,
+        commentsHasMore: (append ? post.comments.length + comments.length : comments.length) < countSnapshot.data().count,
+        commentCount: countSnapshot.data().count,
+      }))
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+    finally { setCommentLoading((c) => ({ ...c, [postId]: false })) }
+  }, [user.uid, onFlash])
+
+  // Messages loading & read receipts
+  const markMessagesRead = useCallback(async (convId, msgs) => {
+    const unread = msgs.filter((m) => m.senderId !== user.uid && !(Array.isArray(m.readBy) && m.readBy.includes(user.uid)))
+    if (!unread.length) return
+    setUnreadByConv((prev) => ({ ...prev, [convId]: 0 }))
+    await Promise.all(unread.slice(-15).map((m) =>
+      updateDoc(doc(db, 'conversations', convId, 'messages', m.id), {
+        readBy: [...new Set([...(Array.isArray(m.readBy) ? m.readBy : []), user.uid])],
+        seenAt: serverTimestamp(),
+      }).catch(() => {}),
+    ))
+  }, [user.uid])
+
+  const loadMessages = useCallback(async (conversationId) => {
+    if (activeMessageConversationRef.current !== conversationId) {
+      activeMessageConversationRef.current = conversationId
+      messageCursorsRef.current.delete(conversationId)
+      setMessages([])
+      setMessagesHasMore(false)
+    }
+    try {
+      const snapshot = await getDocs(query(collection(db, 'conversations', conversationId, 'messages'), orderBy('createdAt', 'desc'), limit(100)))
+      messageCursorsRef.current.set(conversationId, snapshot.docs.at(-1) || null)
+      setMessagesHasMore(snapshot.docs.length === 100)
+      const list = snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).reverse()
+      setMessages(list)
+      markMessagesRead(conversationId, list)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }, [onFlash, markMessagesRead])
+
+  const loadOlderMessages = async () => {
+    if (!activeConversation || loadingOlderMessages || !messagesHasMore) return
+    const cursor = messageCursorsRef.current.get(activeConversation.id)
+    if (!cursor) return
+    setLoadingOlderMessages(true)
+    try {
+      const snapshot = await getDocs(query(collection(db, 'conversations', activeConversation.id, 'messages'), orderBy('createdAt', 'desc'), startAfter(cursor), limit(100)))
+      if (snapshot.docs.length) messageCursorsRef.current.set(activeConversation.id, snapshot.docs.at(-1))
+      setMessagesHasMore(snapshot.docs.length === 100)
+      const older = snapshot.docs.map((i) => ({ id: i.id, ...i.data() })).reverse()
+      setMessages((current) => [...older, ...current.filter((i) => !older.some((o) => o.id === i.id))])
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+    finally { setLoadingOlderMessages(false) }
+  }
+
+  useEffect(() => {
+    if (page !== 'Messages' || !activeConversation) return undefined
+    const unsub = onSnapshot(query(collection(db, 'conversations', activeConversation.id, 'messages'), orderBy('createdAt', 'desc'), limit(100)), (snapshot) => {
+      const latest = snapshot.docs.map((i) => ({ id: i.id, ...i.data() })).reverse()
+      setMessages((current) => {
+        const combined = new Map([...current, ...latest].map((i) => [i.id, i]))
+        return [...combined.values()].sort((a, b) => (timestampDate(a.createdAt)?.getTime() || 0) - (timestampDate(b.createdAt)?.getTime() || 0))
+      })
+      markMessagesRead(activeConversation.id, latest)
+    }, () => {})
+    return unsub
+  }, [activeConversation?.id, page, markMessagesRead])
+
+  // WebRTC Calls
+  const sendSignal = useCallback(async (conversationId, payload) => {
+    await addDoc(collection(db, 'conversations', conversationId, 'signals'), { ...payload, createdAt: serverTimestamp() })
+  }, [])
+  const makePeer = useCallback((conversationId, otherUserId, callId, mode) => {
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] })
+    const remoteStream = new MediaStream()
+    remoteStreamRef.current = remoteStream
+    pc.ontrack = (event) => { event.streams[0]?.getTracks().forEach((track) => remoteStream.addTrack(track)); setCall((c) => c ? { ...c, remoteStream } : c) }
+    pc.onicecandidate = (event) => { if (event.candidate) sendSignal(conversationId, { type: 'ice', callId, from: user.uid, to: otherUserId, candidate: event.candidate.toJSON() }).catch(() => {}) }
+    pc.onconnectionstatechange = () => setCall((c) => c ? { ...c, connectionState: pc.connectionState } : c)
+    peerRef.current = pc
+    setCall((c) => c ? { ...c, mode, conversationId, otherUserId, localStream: localStreamRef.current, remoteStream } : c)
+    return pc
+  }, [sendSignal, user.uid])
+
+  const finishCall = useCallback((sendEnd = true) => {
+    const current = callRef.current
+    if (sendEnd && current?.conversationId && current?.otherUserId && current?.callId) {
+      sendSignal(current.conversationId, { type: 'end', callId: current.callId, from: user.uid, to: current.otherUserId }).catch(() => {})
+    }
+    peerRef.current?.close(); peerRef.current = null
+    localStreamRef.current?.getTracks().forEach((t) => t.stop()); localStreamRef.current = null
+    remoteStreamRef.current?.getTracks().forEach((t) => t.stop()); remoteStreamRef.current = null
+    callRef.current = null; setCall(null)
+  }, [sendSignal, user.uid])
+
+  useEffect(() => {
+    const listeners = conversations.map((conversation) =>
+      onSnapshot(query(collection(db, 'conversations', conversation.id, 'signals'), where('to', '==', user.uid)), (snapshot) => {
+        snapshot.docChanges().filter((c) => c.type === 'added').forEach((change) => {
+          const payload = { id: change.doc.id, ...change.doc.data() }
+          if (processedSignalsRef.current.has(payload.id)) return
+          processedSignalsRef.current.add(payload.id)
+          const current = callRef.current
+          if (payload.type === 'offer') {
+            const created = timestampDate(payload.createdAt)
+            if (current || (created && Date.now() - created.getTime() > 90_000)) return
+            setCall({ incoming: true, callId: payload.callId, mode: payload.mode, conversationId: conversation.id, otherUserId: payload.from, person: profileMapRef.current.get(payload.from), offer: payload.description, pendingIce: pendingIceRef.current.get(payload.callId) || [], connectionState: 'ringing' })
+            pendingIceRef.current.delete(payload.callId)
+          } else if (payload.type === 'end' && current?.callId === payload.callId) {
+            finishCall(false)
+          } else if (payload.type === 'answer' && current?.callId === payload.callId && peerRef.current) {
+            peerRef.current.setRemoteDescription(payload.description).then(async () => {
+              for (const cand of [...(current.pendingIce || []), ...(pendingIceRef.current.get(payload.callId) || [])]) await peerRef.current.addIceCandidate(cand)
+              pendingIceRef.current.delete(payload.callId)
+            }).catch(() => {})
+          } else if (payload.type === 'ice' && payload.candidate) {
+            if (peerRef.current?.remoteDescription && current?.callId === payload.callId) peerRef.current.addIceCandidate(payload.candidate).catch(() => {})
+            else pendingIceRef.current.set(payload.callId, [...(pendingIceRef.current.get(payload.callId) || []), payload.candidate])
+          }
+        })
+      }, () => {}),
+    )
+    return () => listeners.forEach((u) => u())
+  }, [conversations.map((r) => r.id).sort().join('|'), user.uid, finishCall])
+
+  useEffect(() => () => { finishCall(false) }, [finishCall])
+
+  // Actions
+  const toggleReaction = async (parentPath, postOwnerId, mine, kind) => {
+    try {
+      const reactionRef = doc(db, ...parentPath, 'reactions', user.uid)
+      const removing = mine === kind
+      if (removing) await deleteDoc(reactionRef)
+      else {
+        await setDoc(reactionRef, { userId: user.uid, kind, createdAt: serverTimestamp() })
+        if (parentPath.length === 2) pushNotification(postOwnerId, 'like', `${nameOf(profile)} reacted ${emojiFor(kind)} to your post`, '', 'post', parentPath[1])
+      }
+      const isPost = parentPath.length === 2
+      const updater = (rows) => rows.map((post) => {
+        if (post.id !== parentPath[1]) return post
+        if (isPost) {
+          const reactions = (post.reactions || []).filter((i) => i.id !== user.uid)
+          if (!removing) reactions.unshift({ id: user.uid, userId: user.uid, kind })
+          return { ...post, mine: removing ? null : kind, reactionCount: Math.max(0, (post.reactionCount || 0) + (mine ? (removing ? -1 : 0) : 1)), reactions: reactions.slice(0, 3) }
+        }
+        return {
+          ...post,
+          comments: (post.comments || []).map((c) => c.id !== parentPath[3] ? c : {
+            ...c, mine: removing ? null : kind, reactionCount: Math.max(0, (c.reactionCount || 0) + (mine ? (removing ? -1 : 0) : 1)),
+          }),
+        }
+      })
+      setPosts(updater); setReels(updater)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const addComment = async (postId, postOwnerId) => {
+    const body = (commentDrafts[postId] || '').trim()
+    if (!body) return
+    if (body.length > 2000) { onFlash('Comments can be up to 2,000 characters.', 'error'); return }
+    try {
+      await addDoc(collection(db, 'posts', postId, 'comments'), { userId: user.uid, body, createdAt: serverTimestamp() })
+      pushNotification(postOwnerId, 'comment', `${nameOf(profile)} commented on your post`, body.slice(0, 120), 'post', postId)
+      setCommentDrafts((c) => ({ ...c, [postId]: '' }))
+      setExpanded((c) => ({ ...c, [postId]: true }))
+      await loadComments(postId)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const deleteComment = async (postId, commentId) => {
+    try {
+      await deleteDoc(doc(db, 'posts', postId, 'comments', commentId))
+      setPosts((rows) => rows.map((p) => p.id !== postId ? p : {
+        ...p, comments: p.comments.filter((c) => c.id !== commentId), commentCount: Math.max(0, (p.commentCount || 1) - 1),
+      }))
+      onFlash('Comment deleted.')
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const publishPost = async (event) => {
+    event.preventDefault()
+    const body = composer.trim()
+    if (!body && !postMediaFile && !postGifUrl.trim()) { onFlash('Write something or attach media first.', 'error'); return }
+    if (body.length > 5000) { onFlash('Posts can be up to 5,000 characters.', 'error'); return }
+    setBusy(true)
+    try {
+      let mediaUrl = ''
+      let mediaType = ''
+      if (postMediaFile) {
+        if (postMediaFile.type.startsWith('video/')) {
+          const duration = await videoDurationOf(postMediaFile)
+          if (duration && duration > 90) throw new Error('Reels must be 90 seconds or shorter.')
+        }
+        mediaType = mediaKindForFile(postMediaFile)
+        mediaUrl = await uploadCloudinaryFile(postMediaFile, 'posts')
+      } else if (postGifUrl.trim()) {
+        mediaUrl = safeHttpsMediaUrl(postGifUrl)
+        if (!mediaUrl) throw new Error('Enter a valid HTTPS GIF link.')
+        mediaType = 'gif'
+      }
+      await addDoc(collection(db, 'posts'), {
+        userId: user.uid, body, visibility: postVisibility,
+        ...(mediaUrl ? { mediaUrl, mediaType } : {}),
+        createdAt: serverTimestamp(),
+      })
+      setComposer(''); setPostMediaFile(null); setPostGifUrl('')
+      await loadData(false)
+      onFlash(mediaType === 'video' ? 'Your reel is live!' : 'Your post is live!')
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+    finally { setBusy(false) }
+  }
+
+  const editPost = async (postId, bodyInput) => {
+    const body = String(bodyInput || '').trim()
+    if (body.length > 5000) { onFlash('Posts can be up to 5,000 characters.', 'error'); return false }
+    try {
+      await updateDoc(doc(db, 'posts', postId), { body, editedAt: serverTimestamp() })
+      const applyEdit = (rows) => rows.map((p) => p.id === postId ? { ...p, body, editedAt: Date.now() } : p)
+      setPosts(applyEdit); setReels(applyEdit); setMyPosts(applyEdit)
+      onFlash('Post updated.')
+      return true
+    } catch (error) { onFlash(friendlyError(error), 'error'); return false }
+  }
+
+  const requestDeletePost = (postId) => {
+    setConfirmState({
+      title: 'Delete this post?',
+      message: 'This removes the post, its reactions, and all comments for everyone.',
+      confirmLabel: 'Delete post',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'posts', postId))
+          setPosts((r) => r.filter((p) => p.id !== postId))
+          setReels((r) => r.filter((p) => p.id !== postId))
+          setMyPosts((r) => r.filter((p) => p.id !== postId))
+          setSavedIds((r) => r.filter((id) => id !== postId))
+          setSavedPosts((r) => r.filter((p) => p.id !== postId))
+          onFlash('Post deleted.')
+        } catch (error) { onFlash(friendlyError(error), 'error') }
+        finally { setConfirmState(null) }
+      },
+    })
+  }
+
+  const createStory = async (file, caption) => {
+    try {
+      if (file.type.startsWith('video/')) {
+        const dur = await videoDurationOf(file)
+        if (dur && dur > 60) throw new Error('Story videos must be 60 seconds or shorter.')
+      }
+      const mediaUrl = await uploadCloudinaryFile(file, 'stories')
+      await addDoc(collection(db, 'stories'), {
+        userId: user.uid, mediaUrl, mediaType: file.type.startsWith('video/') ? 'video' : 'image',
+        caption: String(caption || '').trim().slice(0, 180),
+        createdAt: serverTimestamp(), expiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
+      })
+      await loadData(false)
+      onFlash('Your story is live for 24 hours.')
+      return true
+    } catch (error) { onFlash(friendlyError(error), 'error'); return false }
+  }
+
+  const savePost = async (postId) => {
+    try {
+      const ref = doc(db, 'profiles', user.uid, 'savedPosts', postId)
+      if (savedIds.includes(postId)) {
+        await deleteDoc(ref)
+        setSavedIds((c) => c.filter((id) => id !== postId))
+        setSavedPosts((c) => c.filter((p) => p.id !== postId))
+        onFlash('Removed from saved.')
+      } else {
+        await setDoc(ref, { postId, savedAt: serverTimestamp() })
+        setSavedIds((c) => [...c, postId])
+        onFlash('Post saved.')
+      }
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const requestFriend = async (personId) => {
+    const id = pairId(user.uid, personId)
+    try {
+      const existing = await getDoc(doc(db, 'friendRequests', id))
+      if (existing.exists()) {
+        if (existing.data().status === 'accepted') { onFlash('You are already friends.'); return }
+        if (existing.data().addresseeId === user.uid) {
+          await updateDoc(doc(db, 'friendRequests', id), { status: 'accepted' })
+          pushNotification(personId, 'friend_accepted', `${nameOf(profile)} accepted your friend request`, '', 'user', user.uid)
+          onFlash('You are friends now!')
+          await loadData(false)
+          return
+        }
+        onFlash('Friend request already sent.'); return
+      }
+      await setDoc(doc(db, 'friendRequests', id), { requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: serverTimestamp() })
+      pushNotification(personId, 'friend_request', `${nameOf(profile)} sent you a friend request`, '', 'user', user.uid)
+      onFlash(`Friend request sent to ${nameOf(profileMap.get(personId))}.`)
+      await loadData(false)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const acceptFriend = async (request) => {
+    try {
+      await updateDoc(doc(db, 'friendRequests', request.id), { status: 'accepted' })
+      pushNotification(request.requesterId, 'friend_accepted', `${nameOf(profile)} accepted your friend request`, '', 'user', user.uid)
+      onFlash('You are friends now!')
+      await loadData(false)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const declineFriend = async (request) => {
+    try { await deleteDoc(doc(db, 'friendRequests', request.id)); await loadData(false) }
+    catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const toggleFollow = async (targetProfile) => {
+    const id = `${user.uid}__${targetProfile.id}`
+    const existing = myFollows.find((f) => f.followingId === targetProfile.id)
+    try {
+      if (existing) {
+        await deleteDoc(doc(db, 'follows', id))
+        setFollows((rows) => rows.filter((f) => f.id !== id))
+        onFlash(`Unfollowed ${nameOf(targetProfile)}.`)
+      } else {
+        const status = targetProfile.isPrivate ? 'pending' : 'accepted'
+        await setDoc(doc(db, 'follows', id), { followerId: user.uid, followingId: targetProfile.id, status, createdAt: serverTimestamp() })
+        pushNotification(targetProfile.id, status === 'pending' ? 'follow_request' : 'follow',
+          status === 'pending' ? `${nameOf(profile)} requested to follow you` : `${nameOf(profile)} started following you`, '', 'user', user.uid)
+        onFlash(status === 'pending' ? 'Follow request sent.' : `Following ${nameOf(targetProfile)}.`)
+        await loadData(false)
+      }
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const approveFollow = async (followRow) => {
+    try {
+      await updateDoc(doc(db, 'follows', followRow.id), { status: 'accepted' })
+      onFlash('Follow request approved.')
+      await loadData(false)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const rejectFollow = async (followRow) => {
+    try { await deleteDoc(doc(db, 'follows', followRow.id)); await loadData(false) }
+    catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const blockUser = (person) => {
+    setConfirmState({
+      title: `Block ${nameOf(person)}?`,
+      message: 'They will no longer be able to see your posts, follow you, or message you.',
+      confirmLabel: 'Block user',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await setDoc(doc(db, 'blocks', `${user.uid}__${person.id}`), { blockerId: user.uid, blockedId: person.id, createdAt: serverTimestamp() })
+          onFlash(`${nameOf(person)} has been blocked.`)
+          await loadData(false)
+        } catch (error) { onFlash(friendlyError(error), 'error') }
+        finally { setConfirmState(null) }
+      },
+    })
+  }
+
+  const unblockUser = async (blockedId) => {
+    try {
+      await deleteDoc(doc(db, 'blocks', `${user.uid}__${blockedId}`))
+      setBlocks((rows) => rows.filter((b) => b.blockedId !== blockedId))
+      onFlash('User unblocked.')
+      await loadData(false)
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const ensureConversation = async (person) => {
+    const id = pairId(user.uid, person.id)
+    try {
+      const existing = await getDoc(doc(db, 'conversations', id))
+      if (!existing.exists()) {
+        await setDoc(doc(db, 'conversations', id), { userIds: [user.uid, person.id].sort(), friendRequestId: id, createdAt: serverTimestamp() })
+      }
+      return { id, userIds: [user.uid, person.id].sort(), friendRequestId: id, person }
+    } catch (error) { onFlash(friendlyError(error), 'error'); return null }
+  }
+
+  const openChat = async (person) => {
+    if (!person) return
+    if (!acceptedFriends.includes(person.id)) { onFlash('Become friends before starting a private chat.'); return }
+    const conv = await ensureConversation(person)
+    if (!conv) return
+    setConversations((c) => [conv, ...c.filter((r) => r.id !== conv.id)])
+    setActiveConversation(conv)
+    onNavigate('/messages')
+    await loadMessages(conv.id)
+  }
+
+  const sendMessage = async (event, attachment = {}) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const body = form.elements.message.value.trim()
+    const file = attachment.file || null
+    if ((!body && !file) || !activeConversation) return false
+    try {
+      const mediaUrl = file ? await uploadCloudinaryFile(file, 'messages') : ''
+      await addDoc(collection(db, 'conversations', activeConversation.id, 'messages'), {
+        senderId: user.uid, body, readBy: [user.uid],
+        ...(mediaUrl ? { mediaUrl, mediaType: 'image', viewOnce: Boolean(attachment.viewOnce) } : {}),
+        createdAt: serverTimestamp(),
+      })
+      const recipientId = activeConversation.person?.id
+      if (recipientId) pushNotification(recipientId, 'message', `New message from ${nameOf(profile)}`, body.slice(0, 80) || 'Sent a photo', 'conversation', activeConversation.id)
+      form.reset()
+      return true
+    } catch (error) { onFlash(friendlyError(error), 'error'); return false }
+  }
+
+  const deleteMessageForEveryone = (message) => {
+    if (!activeConversation || message.senderId !== user.uid || message.deletedForEveryone) return
+    setConfirmState({
+      title: 'Delete message for everyone?',
+      message: 'This message and any attached photo will be cleared for both participants.',
+      confirmLabel: 'Delete',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await updateDoc(doc(db, 'conversations', activeConversation.id, 'messages', message.id), {
+            body: '', mediaUrl: null, mediaType: null, viewOnce: false, deletedForEveryone: true,
+          })
+          onFlash('Message deleted.')
+        } catch (error) { onFlash(friendlyError(error), 'error') }
+        finally { setConfirmState(null) }
+      },
+    })
+  }
+
+  const openViewOncePhoto = async (message) => {
+    if (!activeConversation || !message.viewOnce || message.senderId === user.uid || message.deletedForEveryone) return
+    try {
+      const viewRef = doc(db, 'conversations', activeConversation.id, 'messages', message.id, 'views', user.uid)
+      if ((await getDoc(viewRef)).exists()) { onFlash('This view-once photo was already opened.'); return }
+      await setDoc(viewRef, { viewerId: user.uid, openedAt: serverTimestamp() })
+      setViewOncePhoto({ url: message.mediaUrl, messageId: message.id })
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const startCall = async (person, mode) => {
+    if (!acceptedFriends.includes(person.id)) { onFlash('Add this person as a friend before calling.'); return }
+    if (!navigator.mediaDevices?.getUserMedia) { onFlash('Calls require a modern browser over HTTPS or localhost.', 'error'); return }
+    try {
+      const conv = await ensureConversation(person)
+      if (!conv) return
+      if (callRef.current) finishCall()
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' })
+      const callId = crypto.randomUUID()
+      localStreamRef.current = stream
+      setCall({ callId, mode, conversationId: conv.id, otherUserId: person.id, person, localStream: stream, connectionState: 'calling', outgoing: true })
+      const pc = makePeer(conv.id, person.id, callId, mode)
+      stream.getTracks().forEach((t) => pc.addTrack(t, stream))
+      const offer = await pc.createOffer()
+      await pc.setLocalDescription(offer)
+      await sendSignal(conv.id, { type: 'offer', callId, mode, from: user.uid, to: person.id, description: pc.localDescription.toJSON() })
+      setActiveConversation(conv); onNavigate('/messages')
+    } catch (error) { finishCall(false); onFlash(friendlyError(error), 'error') }
+  }
+
+  const acceptCall = async () => {
+    const incoming = callRef.current
+    if (!incoming?.incoming) return
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: incoming.mode === 'video' })
+      localStreamRef.current = stream
+      setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting' }))
+      const pc = makePeer(incoming.conversationId, incoming.otherUserId, incoming.callId, incoming.mode)
+      stream.getTracks().forEach((t) => pc.addTrack(t, stream))
+      await pc.setRemoteDescription(incoming.offer)
+      for (const cand of [...(incoming.pendingIce || []), ...(pendingIceRef.current.get(incoming.callId) || [])]) await pc.addIceCandidate(cand)
+      pendingIceRef.current.delete(incoming.callId)
+      const answer = await pc.createAnswer()
+      await pc.setLocalDescription(answer)
+      await sendSignal(incoming.conversationId, { type: 'answer', callId: incoming.callId, from: user.uid, to: incoming.otherUserId, description: pc.localDescription.toJSON() })
+    } catch (error) { finishCall(); onFlash(friendlyError(error), 'error') }
+  }
+
+  const toggleCallTrack = (kind) => {
+    localStreamRef.current?.getTracks().filter((t) => t.kind === kind).forEach((t) => { t.enabled = !t.enabled })
+    setCallVersion((v) => v + 1)
+  }
+
+  const exportMyData = async () => {
+    try {
+      const [ownPosts, savedSnap] = await Promise.all([
+        getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), limit(500))),
+        getDocs(query(collection(db, 'profiles', user.uid, 'savedPosts'), limit(500))),
+      ])
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        account: { uid: user.uid, email: user.email, emailVerified: user.emailVerified, createdAt: user.createdAt },
+        profile,
+        posts: ownPosts.docs.map((d) => ({ id: d.id, ...d.data() })),
+        savedPostIds: savedSnap.docs.map((d) => d.id),
+      }
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url; a.download = 'socialpulse-my-data.json'; a.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      onFlash('Your data export is ready.')
+    } catch (error) { onFlash(friendlyError(error), 'error') }
+  }
+
+  const markAllNotificationsRead = async () => {
+    try {
+      await apiRequest('/api/notifications/read-all', { method: 'POST' })
+      setNotifications((n) => n.map((i) => ({ ...i, read: true })))
+      setUnreadNotifications(0)
+    } catch { /* ignore */ }
+  }
+
+  const signOutNow = async () => {
+    finishCall()
+    await signOut()
+    onNavigate('/')
+  }
+
+  const friends = acceptedFriends.map((id) => profileMap.get(id)).filter(Boolean)
+  const navItems = [
+    { path: '/feed', key: 'Feed', label: 'Feed', icon: Home },
+    { path: '/reels', key: 'Reels', label: 'Reels', icon: Film },
+    { path: '/friends', key: 'Friends', label: 'Friends', icon: Users, badge: inboundRequests.length + inboundFollowRequests.length || null },
+    { path: '/messages', key: 'Messages', label: 'Messages', icon: MessageCircle, badge: totalUnreadMessages || null },
+    { path: '/calls', key: 'Calls', label: 'Calls', icon: Phone },
+    { path: '/saved', key: 'Saved', label: 'Saved', icon: Bookmark },
+    { path: '/notifications', key: 'Notifications', label: 'Alerts', icon: Bell, badge: unreadNotifications || null },
+    { path: '/profile', key: 'Profile', label: 'Profile', icon: UserRound },
+    { path: '/settings', key: 'Settings', label: 'Settings', icon: Settings },
+    ...(isAdmin ? [{ path: '/admin/dashboard', key: 'Admin', label: 'Admin', icon: ShieldCheck }] : []),
+  ]
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar-left">
+          <button type="button" className="icon-btn mobile-menu-btn" onClick={() => setMobileMenuOpen((v) => !v)} aria-label="Toggle menu">
+            <Menu size={20} />
+          </button>
+          <button type="button" className="brand-button" onClick={() => onNavigate('/feed')} aria-label="SocialPulse Home">
+            <Brand />
+          </button>
+        </div>
+
+        <form className={`search-wrap${searchOpen ? ' search-active' : ''}`} onSubmit={(e) => { e.preventDefault(); setSearchOpen(false); onNavigate('/search') }}>
+          <Search size={17} />
+          <input
+            value={search}
+            onFocus={() => setSearchOpen(true)}
+            onChange={(e) => setSearch(e.target.value)}
+            onBlur={() => setTimeout(() => setSearchOpen(false), 180)}
+            placeholder="Search people by name or @username"
+            aria-label="Search people"
+          />
+          {search && <button type="button" className="icon-btn tiny" onClick={() => setSearch('')} aria-label="Clear search"><X size={14} /></button>}
+          {searchOpen && search && (
+            <div className="search-results">
+              {searchMatches.filter((p) => p.id !== user.uid).slice(0, 6).map((person) => (
+                <button type="button" key={person.id} onMouseDown={() => onNavigate(`/profile/${person.id}`)}>
+                  <Avatar profile={person} size="small" />
+                  <span><strong>{nameOf(person)}</strong><small>@{person.username}</small></span>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+              {!searchMatches.length && <p className="search-empty">No members found for “{search}”.</p>}
+            </div>
+          )}
+        </form>
+
+        <div className="top-actions">
+          <button type="button" className="icon-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title="Toggle theme">
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button type="button" className="btn btn-primary btn-sm top-create-btn" onClick={() => { onNavigate('/feed'); setTimeout(() => document.getElementById('post-composer')?.focus(), 50) }}>
+            <Plus size={16} /> <span>Create</span>
+          </button>
+          <div className="notification-anchor">
+            <button type="button" className={`icon-btn${notificationsOpen ? ' selected' : ''}`} onClick={() => { setNotificationsOpen((o) => !o); loadNotifications() }} aria-label="Notifications">
+              <Bell size={19} />
+              {(unreadNotifications + inboundRequests.length) > 0 && <span className="dot-badge">{unreadNotifications + inboundRequests.length}</span>}
+            </button>
+            {notificationsOpen && (
+              <div className="notification-popover card">
+                <div className="popover-header">
+                  <strong>Notifications</strong>
+                  <button type="button" className="text-link" onClick={() => { setNotificationsOpen(false); onNavigate('/notifications') }}>See all</button>
+                </div>
+                {notifications.slice(0, 5).map((n) => (
+                  <div key={n.id} className={`popover-item${n.read ? '' : ' unread'}`}>
+                    <strong>{n.title}</strong>
+                    {n.body && <p>{n.body}</p>}
+                    <small>{dateLabel(n.createdAt)}</small>
+                  </div>
+                ))}
+                {!notifications.length && <p className="popover-empty">You’re all caught up.</p>}
+              </div>
+            )}
+          </div>
+          <button type="button" className="profile-chip" onClick={() => onNavigate('/profile')}>
+            <Avatar profile={profile} size="small" />
+            <span>{nameOf(profile)}</span>
+            <ChevronDown size={14} />
+          </button>
+        </div>
+      </header>
+
+      <div className="page-layout">
+        <aside className={`left-rail${mobileMenuOpen ? ' open' : ''}`}>
+          <div className="rail-label">MENU</div>
+          <nav className="main-nav" aria-label="Primary navigation">
+            {navItems.map(({ path, key, label, icon: Icon, badge }) => (
+              <button
+                key={key}
+                type="button"
+                className={`nav-item${page === key ? ' active' : ''}`}
+                onClick={() => { onNavigate(path); setMobileMenuOpen(false); setNotificationsOpen(false) }}
+              >
+                <Icon size={18} />
+                <span>{label}</span>
+                {badge ? <b className="nav-badge">{badge > 99 ? '99+' : badge}</b> : null}
+              </button>
+            ))}
+          </nav>
+
+          <div className="rail-divider" />
+          <div className="rail-label">YOUR CIRCLE</div>
+          {friends.slice(0, 5).map((person) => (
+            <button type="button" key={person.id} className="circle-item" onClick={() => { openChat(person); setMobileMenuOpen(false) }}>
+              <Avatar profile={person} size="tiny" />
+              <span>{nameOf(person)}</span>
+            </button>
+          ))}
+          {!friends.length && <p className="rail-empty">Add friends to start chatting.</p>}
+
+          <div className="rail-bottom">
+            <button type="button" onClick={() => onNavigate('/support')}><CircleHelp size={16} /> Help &amp; Support</button>
+            <button type="button" onClick={signOutNow}><LogOut size={16} /> Log out</button>
+          </div>
+        </aside>
+
+        <main className="main-content">
+          {!user.emailVerified && (
+            <div className="verify-banner" role="status">
+              <Shield size={16} />
+              <span>Verify your email address (<strong>{user.email}</strong>) for better account recovery.</span>
+              <button type="button" className="text-link" onClick={() => requestEmailVerification().then((r) => onFlash(r.message)).catch((e) => onFlash(friendlyError(e), 'error'))}>
+                Send link
+              </button>
+            </div>
+          )}
+
+          {loadError ? (
+            <EmptyState icon={<ShieldCheck size={24} />} title="Could not load SocialPulse" text={loadError} action="Retry" onAction={() => loadData(true)} />
+          ) : loadingData ? (
+            <FeedSkeleton count={3} />
+          ) : (
+            <>
+              {page === 'Feed' && (
+                <FeedView
+                  posts={posts.filter((p) => !blockedIds.has(p.userId))}
+                  profile={profile}
+                  stories={stories.filter((s) => !blockedIds.has(s.userId))}
+                  userId={user.uid}
+                  savedIds={savedIds}
+                  composer={composer}
+                  setComposer={setComposer}
+                  visibility={postVisibility}
+                  setVisibility={setPostVisibility}
+                  mediaFile={postMediaFile}
+                  setMediaFile={setPostMediaFile}
+                  gifUrl={postGifUrl}
+                  setGifUrl={setPostGifUrl}
+                  busy={busy}
+                  onPublish={publishPost}
+                  onCreateStory={createStory}
+                  onSave={savePost}
+                  onEditPost={editPost}
+                  onDeletePost={requestDeletePost}
+                  onReact={(post, kind) => toggleReaction(['posts', post.id], post.userId, post.mine, kind)}
+                  onCommentReact={(post, comment, kind) => toggleReaction(['posts', post.id, 'comments', comment.id], comment.userId, comment.mine, kind)}
+                  commentDrafts={commentDrafts}
+                  setCommentDrafts={setCommentDrafts}
+                  expanded={expanded}
+                  setExpanded={setExpanded}
+                  onComment={(post) => addComment(post.id, post.userId)}
+                  onDeleteComment={deleteComment}
+                  onLoadComments={loadComments}
+                  commentLoading={commentLoading}
+                  hasMore={feedHasMore}
+                  loadingMore={loadingMorePosts}
+                  onLoadMore={loadMorePosts}
+                  onMessage={openChat}
+                  onNavigate={onNavigate}
+                  onReport={setReportTarget}
+                />
+              )}
+
+              {page === 'Reels' && (
+                <ReelsView reels={reels.filter((r) => !blockedIds.has(r.userId))} onReact={(p) => toggleReaction(['posts', p.id], p.userId, p.mine, p.mine || 'Like')} onNavigate={onNavigate} />
+              )}
+
+              {page === 'Friends' && (
+                <FriendsView
+                  userId={user.uid}
+                  profiles={profiles.filter((p) => !blockedIds.has(p.id))}
+                  searchResults={searchMatches.filter((p) => !blockedIds.has(p.id))}
+                  accepted={acceptedFriends}
+                  incoming={inboundRequests}
+                  outgoing={outboundRequests}
+                  follows={myFollows}
+                  followers={myFollowers}
+                  followRequests={inboundFollowRequests}
+                  onRequest={requestFriend}
+                  onAccept={acceptFriend}
+                  onDecline={declineFriend}
+                  onFollow={toggleFollow}
+                  onApproveFollow={approveFollow}
+                  onRejectFollow={rejectFollow}
+                  onBlock={blockUser}
+                  onMessage={openChat}
+                  onNavigate={onNavigate}
+                  search={search}
+                  setSearch={setSearch}
+                />
+              )}
+
+              {page === 'Search' && (
+                <SearchView
+                  search={search}
+                  setSearch={setSearch}
+                  profiles={searchMatches.filter((p) => p.id !== user.uid && !blockedIds.has(p.id))}
+                  posts={posts.filter((p) => !blockedIds.has(p.userId) && (p.body || '').toLowerCase().includes(search.trim().toLowerCase()))}
+                  onNavigate={onNavigate}
+                  onRequest={requestFriend}
+                  accepted={acceptedFriends}
+                />
+              )}
+
+              {page === 'Messages' && (
+                <MessagesView
+                  conversations={conversations.filter((c) => c.person && !blockedIds.has(c.person.id))}
+                  active={activeConversation}
+                  setActive={(conv) => { setActiveConversation(conv); if (conv) loadMessages(conv.id) }}
+                  messages={messages}
+                  messagesHasMore={messagesHasMore}
+                  loadingOlder={loadingOlderMessages}
+                  onLoadOlder={loadOlderMessages}
+                  userId={user.uid}
+                  profileMap={profileMap}
+                  onSend={sendMessage}
+                  onDeleteForEveryone={deleteMessageForEveryone}
+                  onViewOnce={openViewOncePhoto}
+                  onPreviewImage={setImagePreviewUrl}
+                  onCall={startCall}
+                />
+              )}
+
+              {page === 'Calls' && <CallsView friends={friends} onCall={startCall} />}
+
+              {page === 'Saved' && (
+                <div className="stack-page">
+                  <div className="page-heading"><div><span className="eyebrow">BOOKMARKS</span><h1>Saved posts</h1><p>Private to your account.</p></div></div>
+                  {savedPosts.length ? savedPosts.map((post) => (
+                    <article className="card saved-post-card" key={post.id}>
+                      <div className="saved-meta">
+                        <Avatar profile={post.author} size="small" />
+                        <div><strong>{nameOf(post.author)}</strong><small>{dateLabel(post.createdAt)}</small></div>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => savePost(post.id)}>Remove</button>
+                      </div>
+                      {post.body && <p>{post.body}</p>}
+                      {post.mediaUrl && post.mediaType !== 'video' && <img className="saved-thumb" src={post.mediaUrl} alt="Saved post" loading="lazy" />}
+                    </article>
+                  )) : <EmptyState icon={<Bookmark size={22} />} title="Nothing saved yet" text="Bookmark posts from the feed to revisit them here." action="Explore feed" onAction={() => onNavigate('/feed')} />}
+                </div>
+              )}
+
+              {page === 'Notifications' && (
+                <NotificationsView
+                  notifications={notifications}
+                  unreadCount={unreadNotifications}
+                  onMarkAllRead={markAllNotificationsRead}
+                  onMarkRead={async (id) => {
+                    await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {})
+                    setNotifications((list) => list.map((i) => i.id === id ? { ...i, read: true } : i))
+                    setUnreadNotifications((c) => Math.max(0, c - 1))
+                  }}
+                  onDelete={async (id) => {
+                    await apiRequest(`/api/notifications/${id}`, { method: 'DELETE' }).catch(() => {})
+                    setNotifications((list) => list.filter((i) => i.id !== id))
+                  }}
+                />
+              )}
+
+              {page === 'Profile' && (
+                <OwnProfileView
+                  profile={profile}
+                  user={user}
+                  posts={myPosts}
+                  followersCount={myFollowers.length}
+                  followingCount={myFollows.filter((f) => f.status === 'accepted').length}
+                  friendsCount={acceptedFriends.length}
+                  onReload={() => loadData(false)}
+                  onEditPost={editPost}
+                  onDeletePost={requestDeletePost}
+                  onPreviewPhoto={setImagePreviewUrl}
+                  onNavigate={onNavigate}
+                  onFlash={onFlash}
+                />
+              )}
+
+              {page === 'UserProfile' && (
+                <MemberProfileView
+                  targetId={viewingUserId}
+                  currentUserId={user.uid}
+                  accepted={acceptedFriends}
+                  follows={myFollows}
+                  blocked={blockedIds.has(viewingUserId)}
+                  onRequest={requestFriend}
+                  onFollow={toggleFollow}
+                  onBlock={blockUser}
+                  onUnblock={unblockUser}
+                  onMessage={openChat}
+                  onReport={setReportTarget}
+                  onNavigate={onNavigate}
+                />
+              )}
+
+              {page === 'Settings' && (
+                <SettingsView
+                  user={user}
+                  profile={profile}
+                  blocks={blocks}
+                  profileMap={profileMap}
+                  theme={theme}
+                  toggleTheme={toggleTheme}
+                  onUnblock={unblockUser}
+                  onExport={exportMyData}
+                  onReload={() => loadData(false)}
+                  onNavigate={onNavigate}
+                  onFlash={onFlash}
+                />
+              )}
+            </>
+          )}
+        </main>
+
+        <aside className="right-rail">
+          <section className="card side-card">
+            <div className="section-title">
+              <h3>People you may know</h3>
+              <button type="button" className="text-link" onClick={() => onNavigate('/friends')}>See all</button>
+            </div>
+            {suggestedPeople.slice(0, 4).map((person) => (
+              <div className="suggested-person" key={person.id}>
+                <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}>
+                  <Avatar profile={person} size="small" />
+                </button>
+                <div className="person-meta" onClick={() => onNavigate(`/profile/${person.id}`)}>
+                  <strong>{nameOf(person)}</strong>
+                  <small>@{person.username}</small>
+                </div>
+                <button type="button" className="icon-btn tiny add-btn" title="Add friend" onClick={() => requestFriend(person.id)}>
+                  <UserPlus size={15} />
+                </button>
+              </div>
+            ))}
+            {!suggestedPeople.length && <p className="side-empty">You’re connected with everyone here!</p>}
+          </section>
+
+          <footer className="right-footer">
+            <button type="button" onClick={() => onNavigate('/privacy')}>Privacy</button>
+            <button type="button" onClick={() => onNavigate('/terms')}>Terms</button>
+            <button type="button" onClick={() => onNavigate('/guidelines')}>Guidelines</button>
+            <button type="button" onClick={() => onNavigate('/grievance')}>Grievance</button>
+            <span>© {new Date().getFullYear()} SocialPulse</span>
+          </footer>
+        </aside>
+      </div>
+
+      {/* Modals & Overlays */}
+      {imagePreviewUrl && (
+        <div className="modal-backdrop" onClick={() => setImagePreviewUrl('')}>
+          <div className="media-lightbox" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="icon-btn modal-close dark" onClick={() => setImagePreviewUrl('')} aria-label="Close"><X size={18} /></button>
+            <img src={imagePreviewUrl} alt="Full size preview" />
+          </div>
+        </div>
+      )}
+      {viewOncePhoto && (
+        <div className="modal-backdrop">
+          <div className="media-lightbox">
+            <div className="lightbox-bar"><span>View-once photo</span><button type="button" className="icon-btn" onClick={() => setViewOncePhoto(null)}><X size={18} /></button></div>
+            <img src={viewOncePhoto.url} alt="View-once photo" />
+            <small>This photo is marked as opened for your account.</small>
+          </div>
+        </div>
+      )}
+      {call && <CallModal key={call.callId} call={call} onAccept={acceptCall} onEnd={() => finishCall()} onToggleTrack={toggleCallTrack} version={callVersion} />}
+      <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onSubmitted={(msg) => onFlash(msg)} />
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title || ''}
+        message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel || 'Confirm'}
+        danger={Boolean(confirmState?.danger)}
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => confirmState?.onConfirm?.()}
+      />
+    </div>
+  )
+}
+
+function FeedView({
+  posts, profile, stories, userId, savedIds, composer, setComposer, visibility, setVisibility,
+  mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onSave, onEditPost,
+  onDeletePost, onReact, onCommentReact, commentDrafts, setCommentDrafts, expanded, setExpanded,
+  onComment, onDeleteComment, onLoadComments, commentLoading, hasMore, loadingMore, onLoadMore,
+  onMessage, onNavigate, onReport,
+}) {
+  const [showGifInput, setShowGifInput] = useState(false)
+  const previewUrl = useObjectUrl(mediaFile)
+  return (
+    <div className="stack-page">
+      <div className="welcome-row">
+        <div>
+          <span className="eyebrow">{new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase()}</span>
+          <h1>Your people, your pulse</h1>
+        </div>
+        <span className="pill-badge"><Sparkles size={14} /> Latest</span>
+      </div>
+
+      <StoriesStrip stories={stories} profile={profile} onCreate={onCreateStory} />
+
+      <form className="card composer" onSubmit={onPublish}>
+        <div className="composer-top">
+          <Avatar profile={profile} />
+          <textarea id="post-composer" value={composer} onChange={(e) => setComposer(e.target.value)} placeholder="Share a thought, moment, or update…" rows={2} maxLength={5000} />
+        </div>
+        {mediaFile && (
+          <div className="composer-preview">
+            <button type="button" className="icon-btn tiny preview-remove" onClick={() => setMediaFile(null)} aria-label="Remove media"><X size={14} /></button>
+            {mediaFile.type.startsWith('video/') ? <video src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Upload preview" />}
+          </div>
+        )}
+        {showGifInput && (
+          <label className="field" style={{ marginTop: 8 }}>
+            <span>HTTPS GIF link</span>
+            <input type="url" value={gifUrl} onChange={(e) => setGifUrl(e.target.value)} placeholder="https://..." />
+          </label>
+        )}
+        <div className="composer-bottom">
+          <div className="composer-tools">
+            <label className="tool-btn"><Image size={16} /> Photo/Video<input type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setMediaFile(f); setGifUrl('') } e.target.value = '' }} /></label>
+            <button type="button" className={`tool-btn${showGifInput ? ' active' : ''}`} onClick={() => { setShowGifInput((v) => !v); setMediaFile(null) }}><Smile size={16} /> GIF</button>
+            <select className="visibility-select" value={visibility} onChange={(e) => setVisibility(e.target.value)} aria-label="Post visibility">
+              <option value="public">Public</option>
+              <option value="friends">Friends</option>
+              <option value="private">Only me</option>
+            </select>
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={busy || (!composer.trim() && !mediaFile && !gifUrl.trim())}>
+            {busy ? <><span className="btn-spinner" /> Posting…</> : <><Send size={14} /> Post</>}
+          </button>
+        </div>
+      </form>
+
+      {posts.length ? posts.map((post) => (
+        <PostCard
+          key={post.id}
+          post={post}
+          owned={post.userId === userId}
+          userId={userId}
+          saved={savedIds.includes(post.id)}
+          onSave={() => onSave(post.id)}
+          onEditPost={onEditPost}
+          onDeletePost={onDeletePost}
+          onReact={(kind) => onReact(post, kind)}
+          onCommentReact={(comment, kind) => onCommentReact(post, comment, kind)}
+          commentDraft={commentDrafts[post.id] || ''}
+          setCommentDraft={(val) => setCommentDrafts((c) => ({ ...c, [post.id]: val }))}
+          expanded={Boolean(expanded[post.id])}
+          toggleExpanded={() => {
+            const opening = !expanded[post.id]
+            setExpanded((c) => ({ ...c, [post.id]: opening }))
+            if (opening && !post.commentsLoaded) onLoadComments(post.id)
+          }}
+          onComment={() => onComment(post)}
+          onDeleteComment={(cid) => onDeleteComment(post.id, cid)}
+          onLoadOlderComments={() => onLoadComments(post.id, true)}
+          commentsLoading={Boolean(commentLoading[post.id])}
+          onMessage={() => onMessage(post.author)}
+          onNavigate={onNavigate}
+          onReport={onReport}
+        />
+      )) : (
+        <EmptyState icon={<MessageCircle size={22} />} title="Your feed is ready" text="Share the first post or discover people to fill your circle." action="Find people" onAction={() => onNavigate('/friends')} />
+      )}
+
+      {posts.length > 0 && hasMore && (
+        <button type="button" className="btn btn-secondary load-more" onClick={onLoadMore} disabled={loadingMore}>
+          {loadingMore ? 'Loading more…' : 'Load older posts'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function PostCard({
+  post, owned, userId, saved, onSave, onEditPost, onDeletePost, onReact, onCommentReact,
+  commentDraft, setCommentDraft, expanded, toggleExpanded, onComment, onDeleteComment,
+  onLoadOlderComments, commentsLoading, onMessage, onNavigate, onReport,
+}) {
+  const [picker, setPicker] = useState(false)
+  const [commentPicker, setCommentPicker] = useState(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editBody, setEditBody] = useState(post.body || '')
+  const [savingEdit, setSavingEdit] = useState(false)
+
+  useEffect(() => { if (!editing) setEditBody(post.body || '') }, [post.body, editing])
+
+  const saveEdit = async (e) => {
+    e.preventDefault(); setSavingEdit(true)
+    const ok = await onEditPost(post.id, editBody)
+    setSavingEdit(false)
+    if (ok) setEditing(false)
+  }
+
+  const totalReactions = post.reactionCount ?? (post.reactions || []).length
+  const VisIcon = post.visibility === 'private' ? Lock : post.visibility === 'friends' ? Users : Globe
+
+  return (
+    <article className="card post-card">
+      <header className="post-header">
+        <button type="button" className="post-author" onClick={() => onNavigate(`/profile/${post.userId}`)}>
+          <Avatar profile={post.author} />
+          <div>
+            <strong>{nameOf(post.author)}</strong>
+            <span>@{post.author?.username} · {dateLabel(post.createdAt)}{post.editedAt ? ' · edited' : ''} · <VisIcon size={12} /></span>
+          </div>
+        </button>
+        <div className="menu-wrap">
+          <button type="button" className="icon-btn" aria-label="Post options" onClick={() => setMenuOpen((v) => !v)}><MoreHorizontal size={19} /></button>
+          {menuOpen && (
+            <div className="dropdown-menu card">
+              <button type="button" onClick={() => { setMenuOpen(false); onSave() }}><Bookmark size={15} /> {saved ? 'Remove saved' : 'Save post'}</button>
+              {owned ? (
+                <>
+                  <button type="button" onClick={() => { setEditing(true); setMenuOpen(false) }}><Pencil size={15} /> Edit post</button>
+                  <button type="button" className="danger-item" onClick={() => { setMenuOpen(false); onDeletePost(post.id) }}><Trash2 size={15} /> Delete post</button>
+                </>
+              ) : (
+                <button type="button" className="danger-item" onClick={() => { setMenuOpen(false); onReport({ type: 'post', id: post.id, ownerId: post.userId, label: `Post by ${nameOf(post.author)}` }) }}>
+                  <Flag size={15} /> Report post
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {editing ? (
+        <form className="post-edit-form" onSubmit={saveEdit}>
+          <textarea value={editBody} onChange={(e) => setEditBody(e.target.value)} maxLength={5000} rows={3} />
+          <div className="edit-actions">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setEditing(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={savingEdit}>{savingEdit ? 'Saving…' : 'Save'}</button>
+          </div>
+        </form>
+      ) : (
+        post.body && <p className="post-text">{post.body}</p>
+      )}
+
+      {post.mediaUrl && safeHttpsMediaUrl(post.mediaUrl) && (
+        <div className="post-media">
+          {post.mediaType === 'video' ? <video src={post.mediaUrl} controls playsInline preload="metadata" /> : <img src={post.mediaUrl} alt="Shared media" loading="lazy" />}
+        </div>
+      )}
+
+      <div className="post-stats">
+        <span>{totalReactions} {totalReactions === 1 ? 'reaction' : 'reactions'}</span>
+        <button type="button" className="text-link" onClick={toggleExpanded}>{post.commentCount || 0} {post.commentCount === 1 ? 'comment' : 'comments'}</button>
+      </div>
+
+      <div className="post-actions">
+        <div className="reaction-wrap" onMouseLeave={() => setPicker(false)}>
+          <button type="button" className={`post-action${post.mine ? ' reacted' : ''}`} onClick={() => onReact(post.mine || 'Like')} onMouseEnter={() => setPicker(true)}>
+            {post.mine ? emojiFor(post.mine) : <ThumbsUp size={17} />} {post.mine || 'Like'}
+          </button>
+          {picker && (
+            <div className="reaction-picker card">
+              {reactionOptions.map((r) => (
+                <button type="button" key={r.name} title={r.name} aria-label={r.name} onClick={() => { onReact(r.name); setPicker(false) }}>{r.emoji}</button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button type="button" className="post-action" onClick={toggleExpanded}><MessageCircle size={17} /> Comment</button>
+        {!owned && <button type="button" className="post-action" onClick={onMessage}><Send size={16} /> Message</button>}
+      </div>
+
+      {expanded && (
+        <div className="comments-area">
+          {commentsLoading && !(post.comments || []).length && <p className="muted-note">Loading comments…</p>}
+          {(post.comments || []).map((comment) => (
+            <div className="comment-row" key={comment.id}>
+              <Avatar profile={comment.author} size="small" />
+              <div className="comment-content">
+                <div className="comment-bubble">
+                  <strong>{nameOf(comment.author)}</strong>
+                  <p>{comment.body}</p>
+                </div>
+                <div className="comment-tools">
+                  {/* FIXED BUG F1: Passes (comment, kind) properly! */}
+                  <div className="reaction-wrap" onMouseLeave={() => setCommentPicker(null)}>
+                    <button type="button" className={comment.mine ? 'comment-reacted' : ''} onClick={() => onCommentReact(comment, comment.mine || 'Like')} onMouseEnter={() => setCommentPicker(comment.id)}>
+                      {comment.mine ? `${emojiFor(comment.mine)} ${comment.mine}` : 'Like'}
+                    </button>
+                    {commentPicker === comment.id && (
+                      <div className="reaction-picker small card">
+                        {reactionOptions.map((r) => (
+                          <button type="button" key={r.name} onClick={() => { onCommentReact(comment, r.name); setCommentPicker(null) }}>{r.emoji}</button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {comment.reactionCount > 0 && <span>{comment.reactionCount}</span>}
+                  <span>{dateLabel(comment.createdAt)}</span>
+                  {comment.userId === userId ? (
+                    <button type="button" className="danger-link" onClick={() => onDeleteComment(comment.id)}>Delete</button>
+                  ) : (
+                    <button type="button" onClick={() => onReport({ type: 'comment', id: `${post.id}/${comment.id}`, ownerId: comment.userId, label: `Comment by ${nameOf(comment.author)}` })}>Report</button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))}
+          {post.commentsHasMore && <button type="button" className="text-link" onClick={onLoadOlderComments}>Load older comments</button>}
+          <form className="comment-form" onSubmit={(e) => { e.preventDefault(); onComment() }}>
+            <Avatar profile={post.myProfile} size="small" />
+            <input value={commentDraft} onChange={(e) => setCommentDraft(e.target.value)} placeholder="Write a comment…" maxLength={2000} />
+            <button type="submit" className="icon-btn send-btn" disabled={!commentDraft.trim()} aria-label="Post comment"><Send size={15} /></button>
+          </form>
+        </div>
+      )}
+    </article>
+  )
+}
+
+function StoriesStrip({ stories, profile, onCreate }) {
+  const [createOpen, setCreateOpen] = useState(false)
+  const [file, setFile] = useState(null)
+  const [caption, setCaption] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [viewer, setViewer] = useState(null)
+
+  const groups = [...stories.reduce((map, s) => {
+    const g = map.get(s.userId) || { userId: s.userId, author: s.author, items: [] }
+    g.items.push(s); map.set(s.userId, g); return map
+  }, new Map()).values()]
+  const ownGroup = groups.find((g) => g.userId === profile?.id)
+  const active = viewer?.items?.[viewer.index]
+
+  const submit = async (e) => {
+    e.preventDefault(); if (!file) return
+    setBusy(true); const ok = await onCreate(file, caption); setBusy(false)
+    if (ok) { setCreateOpen(false); setFile(null); setCaption('') }
+  }
+
+  return (
+    <>
+      <section className="card stories-card">
+        <div className="stories-list">
+          <div className="story-add">
+            <button type="button" className="story-btn" onClick={() => ownGroup ? setViewer({ ...ownGroup, index: 0 }) : setCreateOpen(true)}>
+              <Avatar profile={profile} size="large" />
+              <span>Your story</span>
+            </button>
+            <button type="button" className="story-plus" aria-label="Add story" onClick={() => setCreateOpen(true)}><Plus size={14} /></button>
+          </div>
+          {groups.filter((g) => g.userId !== profile?.id).map((g) => (
+            <button type="button" key={g.userId} className="story-btn" onClick={() => setViewer({ ...g, index: 0 })}>
+              <span className="story-ring"><Avatar profile={g.author} size="normal" /></span>
+              <span>{nameOf(g.author).split(' ')[0]}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {createOpen && (
+        <div className="modal-backdrop" onClick={() => setCreateOpen(false)}>
+          <form className="modal-dialog card" onSubmit={submit} onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="icon-btn modal-close" onClick={() => setCreateOpen(false)}><X size={17} /></button>
+            <h3>Add to your story</h3>
+            <p>Photos and short clips disappear automatically after 24 hours.</p>
+            <label className="file-drop"><Camera size={18} /> {file ? file.name : 'Choose a photo or video'}<input type="file" hidden accept="image/*,video/mp4,video/webm" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+            <label className="field"><span>Caption (optional)</span><input value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={180} placeholder="Add context…" /></label>
+            <button type="submit" className="btn btn-primary btn-block" disabled={busy || !file}>{busy ? 'Uploading…' : 'Share story'}</button>
+          </form>
+        </div>
+      )}
+
+      {active && (
+        <div className="modal-backdrop" onClick={() => setViewer(null)}>
+          <div className="story-viewer" onClick={(e) => e.stopPropagation()}>
+            <header>
+              <Avatar profile={viewer.author} size="small" />
+              <strong>{nameOf(viewer.author)}</strong>
+              <span>{dateLabel(active.createdAt)}</span>
+              <button type="button" className="icon-btn" onClick={() => setViewer(null)}><X size={18} /></button>
+            </header>
+            {active.mediaType === 'video' ? <video src={active.mediaUrl} controls autoPlay playsInline /> : <img src={active.mediaUrl} alt={active.caption || 'Story'} />}
+            {active.caption && <p className="story-caption">{active.caption}</p>}
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function ReelsView({ reels, onReact, onNavigate }) {
+  return (
+    <div className="stack-page">
+      <div className="page-heading"><div><span className="eyebrow">SHORT VIDEOS</span><h1>Reels</h1><p>Watch vertical clips shared by the community.</p></div></div>
+      {reels.length ? (
+        <div className="reels-grid">
+          {reels.map((p) => (
+            <article className="card reel-card" key={p.id}>
+              <video src={p.mediaUrl} controls playsInline preload="metadata" />
+              <div className="reel-meta">
+                <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${p.userId}`)}><Avatar profile={p.author} size="small" /></button>
+                <div><strong>{nameOf(p.author)}</strong><small>{p.body || 'Shared reel'}</small></div>
+                <button type="button" className={`icon-btn${p.mine ? ' reacted' : ''}`} onClick={() => onReact(p)}>{p.mine ? '❤️' : '🤍'} {p.reactionCount || 0}</button>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <EmptyState icon={<Film size={22} />} title="No reels yet" text="Upload a short video from the Feed to appear here." action="Go to Feed" onAction={() => onNavigate('/feed')} />
+      )}
+    </div>
+  )
+}
+
+function FriendsView({
+  userId, profiles, searchResults, accepted, incoming, outgoing, follows, followers,
+  followRequests, onRequest, onAccept, onDecline, onFollow, onApproveFollow, onRejectFollow,
+  onBlock, onMessage, onNavigate, search, setSearch,
+}) {
+  const [tab, setTab] = useState('Discover')
+  const friends = profiles.filter((p) => accepted.includes(p.id))
+  const source = search.trim().length >= 2 ? searchResults : profiles
+  const discover = source.filter((p) => p.id !== userId && !accepted.includes(p.id))
+
+  return (
+    <div className="stack-page">
+      <div className="page-heading"><div><span className="eyebrow">PEOPLE &amp; CONNECTIONS</span><h1>Friends &amp; Follows</h1><p>{friends.length} friends · {followers.length} followers · {follows.filter((f) => f.status === 'accepted').length} following</p></div></div>
+      <div className="tabs-bar">
+        <button type="button" className={tab === 'Discover' ? 'active' : ''} onClick={() => setTab('Discover')}>Discover</button>
+        <button type="button" className={tab === 'Friends' ? 'active' : ''} onClick={() => setTab('Friends')}>Friends ({friends.length})</button>
+        <button type="button" className={tab === 'Requests' ? 'active' : ''} onClick={() => setTab('Requests')}>Requests ({incoming.length + followRequests.length})</button>
+      </div>
+
+      {tab === 'Discover' && (
+        <>
+          <label className="search-input card" style={{ padding: '10px 14px' }}>
+            <Search size={16} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search SocialPulse members…" />
+          </label>
+          <div className="people-grid">
+            {discover.map((person) => {
+              const pending = outgoing.some((r) => r.addresseeId === person.id)
+              const followRow = follows.find((f) => f.followingId === person.id)
+              return (
+                <article className="card person-card" key={person.id}>
+                  <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}><Avatar profile={person} size="large" /></button>
+                  <button type="button" className="person-name-btn" onClick={() => onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
+                  <small>@{person.username}{person.isPrivate ? ' · Private' : ''}</small>
+                  <p>{person.bio || person.headline || 'SocialPulse member'}</p>
+                  <div className="person-actions">
+                    <button type="button" className={`btn btn-sm ${pending ? 'btn-secondary' : 'btn-primary'}`} disabled={pending} onClick={() => onRequest(person.id)}>
+                      {pending ? <><Check size={14} /> Requested</> : <><UserPlus size={14} /> Add friend</>}
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFollow(person)}>
+                      {followRow ? (followRow.status === 'pending' ? 'Pending' : 'Following') : 'Follow'}
+                    </button>
+                    <button type="button" className="icon-btn tiny" title="Block user" onClick={() => onBlock(person)}><Ban size={14} /></button>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+          {!discover.length && <EmptyState icon={<Users size={22} />} title="No members found" text="Try another search term." />}
+        </>
+      )}
+
+      {tab === 'Friends' && (
+        friends.length ? (
+          <div className="people-grid">
+            {friends.map((person) => (
+              <article className="card person-card" key={person.id}>
+                <Avatar profile={person} size="large" />
+                <strong>{nameOf(person)}</strong>
+                <small>@{person.username}</small>
+                <div className="person-actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(person)}><MessageCircle size={14} /> Message</button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate(`/profile/${person.id}`)}>Profile</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : <EmptyState icon={<Users size={22} />} title="No friends yet" text="Send friend requests from Discover to build your circle." />
+      )}
+
+      {tab === 'Requests' && (
+        <div className="stack-page">
+          {incoming.map((req) => {
+            const person = profiles.find((p) => p.id === req.requesterId)
+            return (
+              <div className="card list-row" key={req.id}>
+                <Avatar profile={person} />
+                <div className="row-copy"><strong>{nameOf(person)}</strong><small>Friend request · {dateLabel(req.createdAt)}</small></div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onAccept(req)}>Accept</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onDecline(req)}>Decline</button>
+              </div>
+            )
+          })}
+          {followRequests.map((req) => {
+            const person = profiles.find((p) => p.id === req.followerId)
+            return (
+              <div className="card list-row" key={req.id}>
+                <Avatar profile={person} />
+                <div className="row-copy"><strong>{nameOf(person)}</strong><small>Follow request · {dateLabel(req.createdAt)}</small></div>
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onApproveFollow(req)}>Approve</button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRejectFollow(req)}>Decline</button>
+              </div>
+            )
+          })}
+          {!incoming.length && !followRequests.length && <EmptyState icon={<UserCheck size={22} />} title="No pending requests" text="You’re all caught up." />}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SearchView({ search, setSearch, profiles, posts, onNavigate, onRequest, accepted }) {
+  return (
+    <div className="stack-page">
+      <div className="page-heading"><div><span className="eyebrow">DISCOVER</span><h1>Search</h1></div></div>
+      <label className="search-input card" style={{ padding: '12px 16px' }}>
+        <Search size={18} />
+        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search people or posts…" autoFocus />
+      </label>
+      <h3>People ({profiles.length})</h3>
+      <div className="people-grid">
+        {profiles.map((p) => (
+          <div className="card list-row" key={p.id}>
+            <Avatar profile={p} />
+            <div className="row-copy"><strong>{nameOf(p)}</strong><small>@{p.username}</small></div>
+            {accepted.includes(p.id) ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate(`/profile/${p.id}`)}>View</button>
+            ) : (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => onRequest(p.id)}>Add</button>
+            )}
+          </div>
+        ))}
+      </div>
+      {search.trim() && (
+        <>
+          <h3>Matching posts ({posts.length})</h3>
+          {posts.map((p) => (
+            <article className="card saved-post-card" key={p.id}>
+              <strong>{nameOf(p.author)}</strong>
+              <p>{p.body}</p>
+            </article>
+          ))}
+        </>
+      )}
+    </div>
+  )
+}
+
+function MessagesView({
+  conversations, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder,
+  userId, profileMap, onSend, onDeleteForEveryone, onViewOnce, onPreviewImage, onCall,
+}) {
+  const [filter, setFilter] = useState('')
+  const [attachment, setAttachment] = useState(null)
+  const [viewOnce, setViewOnce] = useState(false)
+  const [sending, setSending] = useState(false)
+  const attachUrl = useObjectUrl(attachment)
+  const visibleConversations = conversations.filter((c) => nameOf(c.person).toLowerCase().includes(filter.toLowerCase()))
+
+  const submit = async (e) => {
+    e.preventDefault(); setSending(true)
+    const ok = await onSend(e, { file: attachment, viewOnce })
+    setSending(false)
+    if (ok) { setAttachment(null); setViewOnce(false) }
+  }
+
+  return (
+    <div className="stack-page">
+      <div className="page-heading"><div><span className="eyebrow">PRIVATE CHAT</span><h1>Messages</h1><p>Real-time conversations with read receipts.</p></div></div>
+      <div className="messages-layout card">
+        <div className="conversation-list">
+          <div className="conv-search"><Search size={14} /><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter chats…" /></div>
+          {visibleConversations.map((conv) => (
+            <button type="button" key={conv.id} className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
+              <Avatar profile={conv.person} size="small" />
+              <div className="conv-copy"><strong>{nameOf(conv.person)}</strong><small>@{conv.person?.username}</small></div>
+            </button>
+          ))}
+          {!visibleConversations.length && <p className="muted-note" style={{ padding: 12 }}>No conversations yet.</p>}
+        </div>
+
+        <section className="chat-panel">
+          {active ? (
+            <>
+              <header className="chat-header">
+                <Avatar profile={active.person} size="small" />
+                <div><strong>{nameOf(active.person)}</strong><small>@{active.person?.username}</small></div>
+                <div className="chat-controls">
+                  <button type="button" className="icon-btn" title="Voice call" onClick={() => onCall(active.person, 'voice')}><Phone size={18} /></button>
+                  <button type="button" className="icon-btn" title="Video call" onClick={() => onCall(active.person, 'video')}><Video size={18} /></button>
+                </div>
+              </header>
+              <div className="chat-history">
+                {messagesHasMore && <button type="button" className="btn btn-secondary btn-sm" onClick={onLoadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading…' : 'Load older messages'}</button>}
+                {messages.map((m) => {
+                  const mine = m.senderId === userId
+                  const seen = mine && Array.isArray(m.readBy) && m.readBy.some((id) => id !== userId)
+                  return (
+                    <div key={m.id} className={`msg-row ${mine ? 'mine' : 'theirs'}`}>
+                      {!mine && <Avatar profile={profileMap.get(m.senderId)} size="tiny" />}
+                      <div className="msg-bubble">
+                        {m.deletedForEveryone ? <p className="msg-deleted">Message deleted.</p> : (
+                          <>
+                            {m.body && <p>{m.body}</p>}
+                            {m.mediaUrl && (m.viewOnce
+                              ? (mine ? <span className="view-once-tag">View-once photo sent</span> : <button type="button" className="view-once-tag" onClick={() => onViewOnce(m)}>Open view-once photo</button>)
+                              : <button type="button" className="chat-img-btn" onClick={() => onPreviewImage(m.mediaUrl)}><img src={m.mediaUrl} alt="Chat photo" loading="lazy" /></button>)}
+                          </>
+                        )}
+                        <div className="msg-meta">
+                          <small>{timestampDate(m.createdAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) || 'Sending…'}</small>
+                          {mine && (seen ? <CheckCheck size={13} aria-label="Seen" /> : <Check size={13} aria-label="Sent" />)}
+                          {mine && !m.deletedForEveryone && <button type="button" className="msg-del" onClick={() => onDeleteForEveryone(m)}>Delete</button>}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+                {!messages.length && <p className="muted-note center">Say hello to {nameOf(active.person)}!</p>}
+              </div>
+              <form className="chat-compose" onSubmit={submit}>
+                {attachment && (
+                  <div className="attach-preview">
+                    <img src={attachUrl} alt="Attachment preview" />
+                    <label className="checkbox-inline"><input type="checkbox" checked={viewOnce} onChange={(e) => setViewOnce(e.target.checked)} /> View once</label>
+                    <button type="button" className="icon-btn tiny" onClick={() => setAttachment(null)}><X size={14} /></button>
+                  </div>
+                )}
+                <div className="compose-row">
+                  <label className="icon-btn" title="Attach image"><Image size={18} /><input type="file" hidden accept="image/*" onChange={(e) => setAttachment(e.target.files?.[0] || null)} /></label>
+                  <input name="message" placeholder={`Message ${nameOf(active.person)}…`} maxLength={5000} autoComplete="off" />
+                  <button type="submit" className="btn btn-primary btn-sm" disabled={sending}>{sending ? '…' : <Send size={15} />}</button>
+                </div>
+              </form>
+            </>
+          ) : (
+            <EmptyState icon={<MessageCircle size={24} />} title="Your messages" text="Select a conversation on the left to start chatting." />
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+function CallsView({ friends, onCall }) {
+  return (
+    <div className="stack-page">
+      <div className="page-heading"><div><span className="eyebrow">WEBRTC VOICE &amp; VIDEO</span><h1>Calls</h1><p>Direct browser-to-browser calls with your accepted friends.</p></div></div>
+      <div className="card call-banner">
+        <div>
+          <h2>Better said live.</h2>
+          <p>Start a voice or video call straight from your browser — no downloads required.</p>
+          {friends[0] && <button type="button" className="btn btn-primary" onClick={() => onCall(friends[0], 'video')}><Video size={16} /> Call {nameOf(friends[0]).split(' ')[0]}</button>}
+        </div>
+      </div>
+      <div className="card" style={{ padding: 12 }}>
+        {friends.map((p) => (
+          <div className="list-row" key={p.id}>
+            <Avatar profile={p} />
+            <div className="row-copy"><strong>{nameOf(p)}</strong><small>@{p.username}</small></div>
+            <button type="button" className="icon-btn" onClick={() => onCall(p, 'voice')}><Phone size={17} /></button>
+            <button type="button" className="icon-btn" onClick={() => onCall(p, 'video')}><Video size={17} /></button>
+          </div>
+        ))}
+        {!friends.length && <p className="muted-note center">Add friends to start calling.</p>}
+      </div>
+      <p className="muted-note"><Info size={14} style={{ verticalAlign: 'middle' }} /> Some restrictive networks may require a TURN relay server for peer-to-peer calls.</p>
+    </div>
+  )
+}
+
+function NotificationsView({ notifications, unreadCount, onMarkAllRead, onMarkRead, onDelete }) {
+  return (
+    <div className="stack-page">
+      <div className="page-heading">
+        <div><span className="eyebrow">ACTIVITY</span><h1>Notifications</h1><p>{unreadCount} unread</p></div>
+        {unreadCount > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={onMarkAllRead}><CheckCheck size={15} /> Mark all read</button>}
+      </div>
+      <div className="card notif-list">
+        {notifications.map((n) => (
+          <div key={n.id} className={`notif-row${n.read ? '' : ' unread'}`}>
+            <div className="notif-icon"><Bell size={16} /></div>
+            <div className="notif-copy">
+              <strong>{n.title}</strong>
+              {n.body && <p>{n.body}</p>}
+              <small>{dateLabel(n.createdAt)}</small>
+            </div>
+            <div className="table-actions">
+              {!n.read && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onMarkRead(n.id)}>Read</button>}
+              <button type="button" className="icon-btn tiny" onClick={() => onDelete(n.id)} aria-label="Delete notification"><Trash2 size={14} /></button>
+            </div>
+          </div>
+        ))}
+        {!notifications.length && <EmptyState icon={<Bell size={22} />} title="All caught up" text="Likes, comments, follows, messages, and moderation notices appear here." />}
+      </div>
+    </div>
+  )
+}
+
+function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(profile?.displayName || '')
+  const [bio, setBio] = useState(profile?.bio || '')
+  const [headline, setHeadline] = useState(profile?.headline || '')
+  const [location, setLocation] = useState(profile?.location || '')
+  const [website, setWebsite] = useState(profile?.website || '')
+  const [status, setStatus] = useState(profile?.statusText || '')
+  const [photoBusy, setPhotoBusy] = useState(false)
+
+  useEffect(() => {
+    setName(profile?.displayName || ''); setBio(profile?.bio || ''); setHeadline(profile?.headline || '')
+    setLocation(profile?.location || ''); setWebsite(profile?.website || ''); setStatus(profile?.statusText || '')
+  }, [profile])
+
+  const save = async (e) => {
+    e.preventDefault()
+    const cleanWeb = safeWebsiteValue(website)
+    if (cleanWeb === null) { onFlash('Website must be a valid HTTPS link.', 'error'); return }
+    const cleanName = normalizeDisplayName(name)
+    try {
+      await updateProfile(user, { displayName: cleanName })
+      await updateDoc(doc(db, 'profiles', user.uid), {
+        displayName: cleanName, displayNameKey: cleanName.toLowerCase(),
+        bio: bio.trim(), headline: headline.trim(), location: location.trim(), website: cleanWeb, statusText: status.trim(),
+        updatedAt: serverTimestamp(),
+      })
+      setEditing(false); onFlash('Profile updated.'); onReload()
+    } catch (err) { onFlash(friendlyError(err), 'error') }
+  }
+
+  const uploadPhoto = async (file) => {
+    if (!file) return
+    setPhotoBusy(true)
+    try {
+      const avatarUrl = await uploadCloudinaryFile(file, 'avatars')
+      await updateDoc(doc(db, 'profiles', user.uid), { avatarUrl, updatedAt: serverTimestamp() })
+      onFlash('Profile photo updated.'); onReload()
+    } catch (err) { onFlash(friendlyError(err), 'error') }
+    finally { setPhotoBusy(false) }
+  }
+
+  return (
+    <div className="stack-page">
+      <div className="card profile-hero-card">
+        <div className="profile-cover" />
+        <div className="profile-body">
+          <div className="profile-top-row">
+            <button type="button" className="avatar-link" onClick={() => profile?.avatarUrl && onPreviewPhoto(profile.avatarUrl)}>
+              <Avatar profile={profile} size="profile" />
+            </button>
+            <div className="profile-cta-row">
+              <label className="btn btn-secondary btn-sm">
+                <Camera size={15} /> {photoBusy ? 'Uploading…' : 'Photo'}
+                <input type="file" hidden accept="image/*" disabled={photoBusy} onChange={(e) => uploadPhoto(e.target.files?.[0])} />
+              </label>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing((v) => !v)}>{editing ? 'Cancel' : 'Edit profile'}</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('/settings')}><Settings size={15} /> Settings</button>
+            </div>
+          </div>
+          <h2>{nameOf(profile)}</h2>
+          <small className="handle">@{profile?.username}{profile?.isPrivate ? ' · 🔒 Private' : ''}</small>
+          {profile?.statusText && <span className="pill-badge" style={{ marginTop: 8 }}>{profile.statusText}</span>}
+          {profile?.headline && <p className="headline">{profile.headline}</p>}
+          <p className="bio">{profile?.bio || 'Add a short bio so people can get to know you.'}</p>
+          <div className="profile-stats-bar">
+            <span><strong>{posts.length}</strong> posts</span>
+            <span><strong>{friendsCount}</strong> friends</span>
+            <span><strong>{followersCount}</strong> followers</span>
+            <span><strong>{followingCount}</strong> following</span>
+          </div>
+          {profile?.website && safeHttpsMediaUrl(profile.website) && <a className="text-link" href={profile.website} target="_blank" rel="noreferrer">{profile.website}</a>}
+
+          {editing && (
+            <form className="stacked-form edit-profile-box" onSubmit={save}>
+              <div className="form-grid-2">
+                <label className="field"><span>Display name</span><input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} maxLength={80} /></label>
+                <label className="field"><span>Status</span><input value={status} onChange={(e) => setStatus(e.target.value)} maxLength={80} placeholder="What are you up to?" /></label>
+                <label className="field"><span>Headline</span><input value={headline} onChange={(e) => setHeadline(e.target.value)} maxLength={120} /></label>
+                <label className="field"><span>Location</span><input value={location} onChange={(e) => setLocation(e.target.value)} maxLength={80} /></label>
+              </div>
+              <label className="field"><span>Bio</span><textarea value={bio} onChange={(e) => setBio(e.target.value)} maxLength={180} rows={3} /></label>
+              <label className="field"><span>Website (HTTPS)</span><input type="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://example.com" /></label>
+              <button type="submit" className="btn btn-primary">Save profile</button>
+            </form>
+          )}
+        </div>
+      </div>
+
+      <h3>Your posts ({posts.length})</h3>
+      {posts.map((post) => (
+        <article className="card saved-post-card" key={post.id}>
+          <div className="saved-meta">
+            <small>{dateLabel(post.createdAt)}</small>
+            <div className="table-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                const next = window.prompt('Edit post text:', post.body || '')
+                if (next !== null) onEditPost(post.id, next)
+              }}>Edit</button>
+              <button type="button" className="btn btn-danger btn-sm" onClick={() => onDeletePost(post.id)}>Delete</button>
+            </div>
+          </div>
+          {post.body && <p>{post.body}</p>}
+          {post.mediaUrl && (post.mediaType === 'video' ? <video src={post.mediaUrl} controls className="saved-thumb" /> : <img src={post.mediaUrl} alt="Your post" className="saved-thumb" loading="lazy" />)}
+        </article>
+      ))}
+    </div>
+  )
+}
+
+function MemberProfileView({ targetId, currentUserId, accepted, follows, blocked, onRequest, onFollow, onBlock, onUnblock, onMessage, onReport, onNavigate }) {
+  const [target, setTarget] = useState(null)
+  const [targetPosts, setTargetPosts] = useState([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!targetId) return
+    if (targetId === currentUserId) { onNavigate('/profile', { replace: true }); return }
+    setLoading(true)
+    Promise.all([
+      getDoc(doc(db, 'profiles', targetId)).then(asProfile),
+      getDocs(query(collection(db, 'posts'), where('userId', '==', targetId), orderBy('createdAt', 'desc'), limit(30))).catch(() => ({ docs: [] })),
+    ]).then(([prof, postSnap]) => {
+      setTarget(prof)
+      setTargetPosts(postSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+    }).finally(() => setLoading(false))
+  }, [targetId, currentUserId, onNavigate])
+
+  if (loading) return <FeedSkeleton count={2} />
+  if (!target) return <EmptyState icon={<UserRound size={24} />} title="Profile not found" text="This account may have been removed." action="Back to Feed" onAction={() => onNavigate('/feed')} />
+
+  const isFriend = accepted.includes(target.id)
+  const followRow = follows.find((f) => f.followingId === target.id)
+
+  return (
+    <div className="stack-page">
+      <div className="card profile-hero-card">
+        <div className="profile-cover" />
+        <div className="profile-body">
+          <div className="profile-top-row">
+            <Avatar profile={target} size="profile" />
+            <div className="profile-cta-row">
+              {blocked ? (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onUnblock(target.id)}>Unblock</button>
+              ) : (
+                <>
+                  {isFriend ? (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(target)}><MessageCircle size={15} /> Message</button>
+                  ) : (
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onRequest(target.id)}><UserPlus size={15} /> Add friend</button>
+                  )}
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFollow(target)}>
+                    {followRow ? (followRow.status === 'pending' ? 'Requested' : 'Following') : 'Follow'}
+                  </button>
+                  <button type="button" className="icon-btn" title="Report user" onClick={() => onReport({ type: 'user', id: target.id, ownerId: target.id, label: nameOf(target) })}><Flag size={16} /></button>
+                  <button type="button" className="icon-btn" title="Block user" onClick={() => onBlock(target)}><Ban size={16} /></button>
+                </>
+              )}
+            </div>
+          </div>
+          <h2>{nameOf(target)}</h2>
+          <small className="handle">@{target.username}{target.isPrivate ? ' · 🔒 Private' : ''}</small>
+          <p className="bio">{target.bio || 'No bio added yet.'}</p>
+        </div>
+      </div>
+
+      <h3>Posts</h3>
+      {blocked ? <EmptyState icon={<Ban size={22} />} title="User blocked" text="Unblock this member to see their posts." />
+        : targetPosts.length ? targetPosts.map((p) => (
+          <article className="card saved-post-card" key={p.id}>
+            <small>{dateLabel(p.createdAt)}</small>
+            {p.body && <p>{p.body}</p>}
+            {p.mediaUrl && p.mediaType !== 'video' && <img src={p.mediaUrl} alt="Post media" className="saved-thumb" loading="lazy" />}
+          </article>
+        )) : <EmptyState icon={<MessageCircle size={22} />} title="No visible posts" text={target.isPrivate ? 'This profile is private.' : 'No posts shared yet.'} />}
+    </div>
+  )
+}
+
+function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, onUnblock, onExport, onReload, onNavigate, onFlash }) {
+  const [isPrivate, setIsPrivate] = useState(Boolean(profile?.isPrivate))
+  const [messagePrivacy, setMessagePrivacy] = useState(profile?.messagePrivacy || 'friends')
+  const [showActivity, setShowActivity] = useState(profile?.showActivity !== false)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [deletePassword, setDeletePassword] = useState('')
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+
+  const savePrivacy = async (e) => {
+    e.preventDefault()
+    try {
+      await updateDoc(doc(db, 'profiles', user.uid), {
+        uid: user.uid, displayName: profile.displayName, displayNameKey: profile.displayNameKey,
+        username: profile.username, usernameKey: profile.usernameKey, bio: profile.bio || '',
+        headline: profile.headline || '', location: profile.location || '', website: profile.website || '',
+        isPrivate, messagePrivacy, showActivity, updatedAt: serverTimestamp(),
+      })
+      onFlash('Privacy settings saved.')
+      onReload()
+    } catch (err) { onFlash(friendlyError(err), 'error') }
+  }
+
+  const updatePwd = async (e) => {
+    e.preventDefault()
+    try {
+      await changePassword(currentPassword, newPassword)
+      setCurrentPassword(''); setNewPassword('')
+      onFlash('Password updated. Other sessions have been signed out.')
+    } catch (err) { onFlash(friendlyError(err), 'error') }
+  }
+
+  const performDelete = async () => {
+    try {
+      await deleteAccount(deletePassword)
+      onNavigate('/')
+    } catch (err) { onFlash(friendlyError(err), 'error') }
+    finally { setConfirmDeleteOpen(false) }
+  }
+
+  return (
+    <div className="stack-page">
+      <div className="page-heading"><div><span className="eyebrow">PREFERENCES &amp; COMPLIANCE</span><h1>Settings &amp; Privacy</h1></div></div>
+
+      <section className="card settings-card">
+        <h2>Appearance</h2>
+        <div className="setting-row">
+          <div><strong>Color theme</strong><small>Switch between light and dark interface.</small></div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={toggleTheme}>
+            {theme === 'dark' ? <><Sun size={15} /> Light mode</> : <><Moon size={15} /> Dark mode</>}
+          </button>
+        </div>
+      </section>
+
+      <form className="card settings-card stacked-form" onSubmit={savePrivacy}>
+        <h2>Privacy Settings</h2>
+        <label className="setting-row">
+          <div><strong>Private profile</strong><small>Require approval before new people can follow you.</small></div>
+          <input type="checkbox" checked={isPrivate} onChange={(e) => setIsPrivate(e.target.checked)} />
+        </label>
+        <label className="setting-row">
+          <div><strong>Show active status</strong><small>Allow friends to see when you were recently active.</small></div>
+          <input type="checkbox" checked={showActivity} onChange={(e) => setShowActivity(e.target.checked)} />
+        </label>
+        <label className="field">
+          <span>Who can message you</span>
+          <select value={messagePrivacy} onChange={(e) => setMessagePrivacy(e.target.value)}>
+            <option value="friends">Friends only</option>
+            <option value="everyone">Everyone</option>
+            <option value="nobody">Nobody</option>
+          </select>
+        </label>
+        <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Save privacy settings</button>
+      </form>
+
+      <section className="card settings-card">
+        <h2>Blocked Users ({blocks.length})</h2>
+        {blocks.length ? blocks.map((b) => (
+          <div className="list-row" key={b.id}>
+            <Avatar profile={profileMap.get(b.blockedId)} size="small" />
+            <div className="row-copy"><strong>{nameOf(profileMap.get(b.blockedId))}</strong></div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onUnblock(b.blockedId)}>Unblock</button>
+          </div>
+        )) : <p className="muted-note">You have not blocked anyone.</p>}
+      </section>
+
+      <form className="card settings-card stacked-form" onSubmit={updatePwd}>
+        <h2>Change Password</h2>
+        <div className="form-grid-2">
+          <label className="field"><span>Current password</span><input type="password" required value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} /></label>
+          <label className="field"><span>New password</span><input type="password" required minLength={10} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} /></label>
+        </div>
+        <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-start' }}>Update password</button>
+      </form>
+
+      <section className="card settings-card">
+        <h2>Data &amp; Legal (DPDP Act, 2023)</h2>
+        <div className="setting-row">
+          <div><strong>Export my data</strong><small>Download a JSON copy of your profile, posts, and saved items.</small></div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={onExport}><Download size={15} /> Export JSON</button>
+        </div>
+        <div className="legal-links-inline">
+          <button type="button" className="text-link" onClick={() => onNavigate('/privacy')}>Privacy Policy</button>
+          <button type="button" className="text-link" onClick={() => onNavigate('/terms')}>Terms</button>
+          <button type="button" className="text-link" onClick={() => onNavigate('/guidelines')}>Community Guidelines</button>
+          <button type="button" className="text-link" onClick={() => onNavigate('/grievance')}>Grievance Officer</button>
+        </div>
+      </section>
+
+      <section className="card settings-card danger-zone">
+        <h2>Delete Account</h2>
+        <p>Permanently erase your account, profile, posts, comments, stories, and notifications. This cannot be undone.</p>
+        <label className="field">
+          <span>Confirm your password</span>
+          <input type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} placeholder="Enter password to confirm" />
+        </label>
+        <button type="button" className="btn btn-danger" disabled={!deletePassword} onClick={() => setConfirmDeleteOpen(true)}>
+          Delete my account permanently
+        </button>
+      </section>
+
+      <ConfirmModal
+        open={confirmDeleteOpen}
+        title="Permanently delete your account?"
+        message="All your SocialPulse data will be erased immediately. This action cannot be reversed."
+        confirmLabel="Yes, delete permanently"
+        danger
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={performDelete}
+      />
+    </div>
+  )
+}
+
+function CallModal({ call, onAccept, onEnd, onToggleTrack, version }) {
+  const remoteRef = useRef(null)
+  const localRef = useRef(null)
+  useEffect(() => { if (remoteRef.current && call.remoteStream) remoteRef.current.srcObject = call.remoteStream }, [call.remoteStream])
+  useEffect(() => { if (localRef.current && call.localStream) localRef.current.srcObject = call.localStream }, [call.localStream, version])
+
+  return (
+    <div className="modal-backdrop">
+      <div className="card call-modal">
+        <button type="button" className="icon-btn modal-close" onClick={onEnd}><X size={18} /></button>
+        {call.mode === 'video' && call.remoteStream ? <video className="remote-video" ref={remoteRef} autoPlay playsInline /> : <Avatar profile={call.person} size="profile" />}
+        {call.mode === 'video' && call.localStream && <video className="local-video" ref={localRef} autoPlay playsInline muted />}
+        <h3>{nameOf(call.person)}</h3>
+        <p>{call.incoming ? 'Incoming' : call.connectionState === 'connected' ? 'Connected' : 'Connecting…'} · {call.mode} call</p>
+        <div className="call-btns">
+          {call.incoming ? (
+            <>
+              <button type="button" className="btn btn-danger" onClick={onEnd}><PhoneOff size={18} /> Decline</button>
+              <button type="button" className="btn btn-primary" onClick={onAccept}><Phone size={18} /> Accept</button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => onToggleTrack('audio')}><Mic size={18} /></button>
+              {call.mode === 'video' && <button type="button" className="btn btn-secondary" onClick={() => onToggleTrack('video')}><Video size={18} /></button>}
+              <button type="button" className="btn btn-danger" onClick={onEnd}><PhoneOff size={18} /> End</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

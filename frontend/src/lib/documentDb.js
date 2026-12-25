@@ -40,11 +40,6 @@ export function query(reference, ...constraints) {
   return { type: 'query', path: pathOf(reference), constraints: [...(reference.constraints || []), ...constraints] }
 }
 
-function dataFrom(value) {
-  if (value && typeof value.data === 'function') return value.data()
-  return value
-}
-
 function queryValue(value) {
   if (value instanceof TimestampValue) return value.milliseconds
   if (Array.isArray(value)) return value.map(queryValue)
@@ -93,12 +88,12 @@ function documentSnapshot(document) {
 
 function querySnapshot(documents, prior = new Map()) {
   const docs = documents.map(documentSnapshot)
-  const current = new Map(docs.map((doc) => [doc.id, JSON.stringify(doc.data())]))
+  const current = new Map(docs.map((item) => [item.id, JSON.stringify(item.data())]))
   const changes = []
-  for (const doc of docs) {
-    const previous = prior.get(doc.id)
-    if (previous === undefined) changes.push({ type: 'added', doc })
-    else if (previous !== JSON.stringify(doc.data())) changes.push({ type: 'modified', doc })
+  for (const item of docs) {
+    const previous = prior.get(item.id)
+    if (previous === undefined) changes.push({ type: 'added', doc: item })
+    else if (previous !== JSON.stringify(item.data())) changes.push({ type: 'modified', doc: item })
   }
   for (const id of prior.keys()) if (!current.has(id)) changes.push({ type: 'removed', doc: { id } })
   return { docs, size: docs.length, empty: docs.length === 0, docChanges: () => changes, current }
@@ -107,7 +102,13 @@ function querySnapshot(documents, prior = new Map()) {
 export async function getDocs(reference) {
   const response = await apiRequest('/api/data/query', { method: 'POST', body: queryPayload(reference) })
   const snapshot = querySnapshot(response.docs || [])
-  return { ...snapshot, docChanges: () => snapshot.docs.map((doc) => ({ type: 'added', doc })) }
+  return { ...snapshot, docChanges: () => snapshot.docs.map((item) => ({ type: 'added', doc: item })) }
+}
+
+export async function batchHydratePosts(postIds) {
+  if (!postIds?.length) return {}
+  const response = await apiRequest('/api/data/batch-hydrate', { method: 'POST', body: { postIds } })
+  return response.engagement || {}
 }
 
 export async function getDoc(reference) {
@@ -139,29 +140,64 @@ export async function getCountFromServer(reference) {
   return { data: () => ({ count: Number(response.count) || 0 }) }
 }
 
+/**
+ * Visibility-aware polling listener with exponential backoff on errors.
+ * Pauses polling while the browser tab is hidden to conserve server and database quota.
+ */
 export function onSnapshot(reference, next, error) {
   let active = true
   let current = new Map()
   let first = true
   let loading = false
+  let failures = 0
+  let timer = null
+
   const isSignal = reference.path?.includes('/signals')
   const isMessage = reference.path?.includes('/messages')
-  const interval = isSignal ? 1200 : isMessage ? 2500 : 7000
+  const baseInterval = isSignal ? 1500 : isMessage ? 3000 : 12000
+
+  const scheduleNext = () => {
+    if (!active) return
+    const delay = failures > 0 ? Math.min(baseInterval * Math.pow(2, failures), 60000) : baseInterval
+    timer = window.setTimeout(poll, delay)
+  }
+
   const poll = async () => {
     if (!active || loading) return
+    if (document.hidden && !first) {
+      scheduleNext()
+      return
+    }
     loading = true
     try {
       const response = await apiRequest('/api/data/query', { method: 'POST', body: queryPayload(reference) })
       if (!active) return
+      failures = 0
       const snapshot = querySnapshot(response.docs || [], current)
       current = snapshot.current
       if (first || snapshot.docChanges().length) next(snapshot)
       first = false
     } catch (err) {
+      failures = Math.min(failures + 1, 5)
       if (active) error?.(err)
-    } finally { loading = false }
+    } finally {
+      loading = false
+      scheduleNext()
+    }
   }
+
+  const onVisibility = () => {
+    if (!document.hidden && active) {
+      window.clearTimeout(timer)
+      poll()
+    }
+  }
+  document.addEventListener('visibilitychange', onVisibility)
   poll()
-  const timer = window.setInterval(poll, interval)
-  return () => { active = false; window.clearInterval(timer) }
+
+  return () => {
+    active = false
+    window.clearTimeout(timer)
+    document.removeEventListener('visibilitychange', onVisibility)
+  }
 }
