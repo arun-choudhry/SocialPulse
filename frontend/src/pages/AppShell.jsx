@@ -24,6 +24,7 @@ import {
 import { Avatar, Brand, ConfirmModal, EmptyState, FeedSkeleton, useObjectUrl } from '../components/UI'
 import { ReportModal } from '../components/ReportModal'
 import { CameraCreateModal } from '../components/CameraCreateModal'
+import { AccountSwitcherModal } from '../components/AccountSwitcherModal'
 
 function pageFromPath(pathname) {
   if (pathname.startsWith('/profile/')) return 'UserProfile'
@@ -84,6 +85,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const [reportTarget, setReportTarget] = useState(null)
   const [confirmState, setConfirmState] = useState(null)
   const [cameraOpen, setCameraOpen] = useState(false)
+  const [switcherOpen, setSwitcherOpen] = useState(false)
   const [pillSliding, setPillSliding] = useState(false)
   const pillIndex = Math.max(0, ['Feed', 'Reels', 'Messages', 'Search', 'Profile'].indexOf(page))
 
@@ -983,8 +985,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
             <button
               type="button"
               className="mobile-feed-brand"
-              aria-label="Toggle menu"
-              onClick={() => setMobileMenuOpen((v) => !v)}
+              aria-label="Switch account"
+              onClick={() => setSwitcherOpen(true)}
             >
               <span>socialpulse<i>.</i></span>
               <ChevronDown size={17} strokeWidth={2.3} />
@@ -1114,8 +1116,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
               <button
                 type="button"
                 className="profile-handle-btn"
-                aria-label="Open menu"
-                onClick={() => setMobileMenuOpen((v) => !v)}
+                aria-label="Switch account"
+                onClick={() => setSwitcherOpen(true)}
               >
                 {profile?.isPrivate && <Lock size={15} strokeWidth={2.4} />}
                 <span>{profile?.username || nameOf(profile)}</span>
@@ -1288,6 +1290,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   followingCount={myFollows.filter((f) => f.status === 'accepted').length}
                   friendsCount={acceptedFriends.length}
                   hasAlerts={(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0}
+                  onOpenSwitcher={() => setSwitcherOpen(true)}
                   onReload={() => loadData(false)}
                   onEditPost={editPost}
                   onDeletePost={requestDeletePost}
@@ -1386,6 +1389,14 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       )}
       {call && <CallModal key={call.callId} call={call} onAccept={acceptCall} onEnd={() => finishCall()} onToggleTrack={toggleCallTrack} version={callVersion} />}
       <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onSubmitted={(msg) => onFlash(msg)} />
+      <AccountSwitcherModal
+        open={switcherOpen}
+        currentUser={user}
+        onClose={() => setSwitcherOpen(false)}
+        onLogout={signOutNow}
+        onRegister={() => onNavigate('/register')}
+        onFlash={onFlash}
+      />
       <CameraCreateModal
         open={cameraOpen}
         onClose={() => setCameraOpen(false)}
@@ -2188,7 +2199,7 @@ function NotificationsView({ notifications, unreadCount, onMarkAllRead, onMarkRe
   )
 }
 
-function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount: _friendsCount, hasAlerts = false, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
+function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount: _friendsCount, hasAlerts = false, onOpenSwitcher, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
   const [editing, setEditing] = useState(false)
   const [tab, setTab] = useState('grid')
   const [editingPostId, setEditingPostId] = useState(null)
@@ -2293,7 +2304,7 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
         <button type="button" className="icon-btn" aria-label="Create post" onClick={() => onNavigate('/feed')}>
           <Plus size={24} strokeWidth={2.1} />
         </button>
-        <button type="button" className="profile-handle-btn" onClick={() => onNavigate('/settings')}>
+        <button type="button" className="profile-handle-btn" aria-label="Switch account" onClick={onOpenSwitcher}>
           {profile?.isPrivate && <Lock size={15} strokeWidth={2.4} />}
           <span>{profile?.username || nameOf(profile)}</span>
           <ChevronDown size={15} />

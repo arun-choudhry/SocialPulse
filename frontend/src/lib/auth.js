@@ -1,5 +1,8 @@
-import { apiConfigured, apiRequest, sessionToken, storeSessionToken } from './api'
-export { apiConfigured }
+import {
+  apiConfigured, apiRequest, getSavedAccounts, removeSavedAccount,
+  saveAccountEntry, sessionToken, storeSessionToken,
+} from './api'
+export { apiConfigured, getSavedAccounts, removeSavedAccount }
 
 export const auth = {}
 let currentUser = null
@@ -22,7 +25,9 @@ async function initialize() {
       return null
     }
     try {
+      const token = sessionToken()
       currentUser = (await apiRequest('/api/auth/me')).user || null
+      if (currentUser) saveAccountEntry(currentUser, token)
     } catch {
       currentUser = null
       storeSessionToken('')
@@ -60,6 +65,7 @@ export async function createUserWithEmailAndPassword(_auth, email, password, dis
   })
   currentUser = result.user
   storeSessionToken(result.token, options.rememberMe !== false)
+  if (options.rememberMe !== false) saveAccountEntry(result.user, result.token)
   notify()
   return { user: currentUser }
 }
@@ -71,16 +77,37 @@ export async function signInWithEmailAndPassword(_auth, email, password, options
   })
   currentUser = result.user
   storeSessionToken(result.token, options.rememberMe !== false)
+  if (options.rememberMe !== false) saveAccountEntry(result.user, result.token)
   notify()
   return { user: currentUser }
 }
 
+export async function switchToSavedAccount(account) {
+  if (!account?.uid || !account?.token) throw new Error('Invalid saved account.')
+  const previousToken = sessionToken()
+  storeSessionToken(account.token, true)
+  try {
+    const res = await apiRequest('/api/auth/me')
+    if (!res.user) throw new Error('Session expired.')
+    currentUser = res.user
+    saveAccountEntry(res.user, account.token)
+    notify()
+    return res.user
+  } catch (error) {
+    removeSavedAccount(account.uid)
+    storeSessionToken(previousToken, Boolean(previousToken))
+    throw error
+  }
+}
+
 export async function signOut() {
+  const activeUid = currentUser?.uid
   try {
     if (apiConfigured && sessionToken()) {
       await apiRequest('/api/auth/logout', { method: 'POST', body: {} })
     }
   } finally {
+    if (activeUid) removeSavedAccount(activeUid)
     currentUser = null
     storeSessionToken('')
     notify()
@@ -90,6 +117,8 @@ export async function signOut() {
 export async function updateProfile(user, profile) {
   const result = await apiRequest('/api/auth/profile', { method: 'PATCH', body: profile })
   currentUser = result.user || { ...user, ...profile }
+  const token = sessionToken()
+  if (token && currentUser) saveAccountEntry(currentUser, token)
   notify()
   return currentUser
 }
@@ -119,7 +148,9 @@ export async function recordConsent(version = '2026-12') {
 }
 
 export async function deleteAccount(password) {
+  const activeUid = currentUser?.uid
   const result = await apiRequest('/api/auth/account', { method: 'DELETE', body: { password } })
+  if (activeUid) removeSavedAccount(activeUid)
   currentUser = null
   storeSessionToken('')
   notify()

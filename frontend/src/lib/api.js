@@ -3,6 +3,7 @@ export const apiConfigured = Boolean(configuredBase)
 const apiBase = configuredBase ? configuredBase.replace(/\/+$/, '') : ''
 const tokenKey = 'socialpulse.session'
 const persistKey = 'socialpulse.persist'
+const accountsKey = 'socialpulse.accounts'
 
 export function sessionToken() {
   try {
@@ -31,6 +32,44 @@ export function storeSessionToken(token, rememberMe = true) {
     }
   } catch {
     // Private browsing may restrict storage; in-memory session still works for the current tab.
+  }
+}
+
+export function getSavedAccounts() {
+  try {
+    const raw = window.localStorage.getItem(accountsKey)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((a) => a?.uid && a?.token && a?.email) : []
+  } catch {
+    return []
+  }
+}
+
+export function saveAccountEntry(user, token) {
+  if (!user?.uid || !token) return
+  try {
+    const existing = getSavedAccounts().filter((a) => a.uid !== user.uid)
+    const next = [
+      {
+        uid: user.uid,
+        email: user.email || '',
+        displayName: user.displayName || user.email?.split('@')[0] || 'Member',
+        token,
+        lastUsedAt: Date.now(),
+      },
+      ...existing,
+    ].slice(0, 5)
+    window.localStorage.setItem(accountsKey, JSON.stringify(next))
+  } catch { /* ignore storage restrictions */ }
+}
+
+export function removeSavedAccount(uid) {
+  try {
+    const next = getSavedAccounts().filter((a) => a.uid !== uid)
+    window.localStorage.setItem(accountsKey, JSON.stringify(next))
+    return next
+  } catch {
+    return []
   }
 }
 
