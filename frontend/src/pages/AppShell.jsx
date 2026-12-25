@@ -18,7 +18,7 @@ import { uploadCloudinaryFile } from '../lib/cloudinary'
 import { apiRequest } from '../lib/api'
 import {
   asProfile, COMMENT_PAGE_SIZE, dateLabel, emojiFor, FEED_PAGE_SIZE, friendlyError,
-  mediaKindForFile, nameOf, normalizeDisplayName, pairId, reactionOptions,
+  initialsOf, mediaKindForFile, nameOf, normalizeDisplayName, pairId, reactionOptions,
   safeHttpsMediaUrl, safeWebsiteValue, shapeProfile, timestampDate, videoDurationOf,
 } from '../lib/utils'
 import { Avatar, Brand, ConfirmModal, EmptyState, FeedSkeleton, useObjectUrl } from '../components/UI'
@@ -1595,7 +1595,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       {call && (
         <CallModal
           key={call.callId}
-          call={call}
+          call={call.person?.avatarUrl ? call : { ...call, person: profileMap.get(call.otherUserId) || call.person }}
           friends={friends}
           onAccept={acceptCall}
           onEnd={() => finishCall()}
@@ -3123,8 +3123,13 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     ? { left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto', bottom: 'auto' }
     : undefined
 
+  const posterMode = !remoteHasVideo && !isMiniVideo
+  const callerPhoto = call.person?.avatarUrl || ''
+  const callerFirst = nameOf(call.person) || 'Caller'
+
   const rootClass = [
     'call-fullscreen-overlay',
+    posterMode ? 'is-poster' : '',
     isMiniVideo ? 'is-mini-video' : '',
     isMiniPill ? 'is-media-hidden' : '',
   ].filter(Boolean).join(' ')
@@ -3185,11 +3190,16 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           ) : (
             <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />
           )}
-          {!remoteHasVideo && !isMiniVideo && (
-            <div className="call-audio-hero">
-              <Avatar profile={call.person} size="profile" />
-              <h2>{nameOf(call.person)}</h2>
-              <p>{call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}</p>
+          {posterMode && (
+            <div className="call-poster-bg" aria-hidden="true">
+              {callerPhoto ? (
+                <img className="call-poster-img" src={callerPhoto} alt="" />
+              ) : (
+                <div className="call-poster-fallback">
+                  <span>{initialsOf(call.person)}</span>
+                </div>
+              )}
+              <div className="call-poster-scrim" />
             </div>
           )}
         </div>
@@ -3235,20 +3245,22 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </>
         )}
 
-        {/* Top HUD Bar — visible in full-screen mode only */}
+        {/* Top HUD Bar — minimal icons on poster mode, full identity bar on live video */}
         {!minimized && !nativePip && (
-          <header className="call-hud-top">
-            <div className="call-hud-identity">
-              <Avatar profile={call.person} size="small" />
-              <div>
-                <strong>{nameOf(call.person)}</strong>
-                <small>
-                  <i className={isAnswered ? 'live' : ''} />
-                  {call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}
-                  {call.sharingScreen ? ' · Sharing screen' : ''}
-                </small>
+          <header className={`call-hud-top${posterMode ? ' is-poster' : ''}`}>
+            {!posterMode ? (
+              <div className="call-hud-identity">
+                <Avatar profile={call.person} size="small" />
+                <div>
+                  <strong>{callerFirst}</strong>
+                  <small>
+                    <i className={isAnswered ? 'live' : ''} />
+                    {call.mode === 'video' ? 'Video call' : 'Audio call'} · {statusText}
+                    {call.sharingScreen ? ' · Sharing screen' : ''}
+                  </small>
+                </div>
               </div>
-            </div>
+            ) : <span />}
             <div className="call-hud-actions">
               {call.mode === 'video' && !call.incoming && !call.sharingScreen && (
                 <button
@@ -3283,6 +3295,23 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
               </button>
             </div>
           </header>
+        )}
+
+        {/* Contact Poster bold name & status over caller photo */}
+        {!minimized && !nativePip && posterMode && (
+          <div className="call-poster-header">
+            <span className={`call-poster-status${isAnswered ? ' is-live' : ''}`}>
+              <i />
+              {call.incoming
+                ? `SocialPulse ${call.mode === 'video' ? 'video' : 'audio'}…`
+                : isAnswered
+                  ? statusText
+                  : call.connectionState === 'failed'
+                    ? 'Connection failed'
+                    : `calling ${call.mode === 'video' ? 'video' : 'audio'}…`}
+            </span>
+            <h1 className="call-poster-name">{callerFirst}</h1>
+          </div>
         )}
 
         {!minimized && !nativePip && (call.participants || []).length > 0 && (
@@ -3325,10 +3354,10 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </div>
         )}
 
-        {/* Floating bottom controls dock — full-screen only */}
+        {/* Floating bottom controls — poster circular buttons or live-video dock */}
         {!minimized && !nativePip && (
-          <footer className="call-hud-bottom">
-            <div className="call-controls-dock">
+          <footer className={`call-hud-bottom${posterMode ? ' is-poster' : ''}`}>
+            <div className={`call-controls-dock${posterMode ? ' is-poster' : ''}${call.incoming ? ' is-incoming' : ''}`}>
               {call.incoming ? (
                 <>
                   <button type="button" className="call-ctrl-btn danger" onClick={onEnd}>
