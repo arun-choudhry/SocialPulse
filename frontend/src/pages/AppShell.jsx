@@ -2965,6 +2965,11 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     return () => window.clearInterval(timer)
   }, [call.incoming])
 
+  useEffect(() => {
+    document.body.classList.toggle('has-call-banner', isMiniPill)
+    return () => document.body.classList.remove('has-call-banner')
+  }, [isMiniPill])
+
   const formatDuration = (sec) => {
     const m = String(Math.floor(sec / 60)).padStart(2, '0')
     const s = String(sec % 60).padStart(2, '0')
