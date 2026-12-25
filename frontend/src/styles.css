@@ -258,7 +258,13 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .story-plus { position: absolute; right: 2px; top: 34px; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--surface); background: var(--accent); color: #fff; display: grid; place-items: center; padding: 0; }
 .file-drop { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 20px; border: 1.5px dashed var(--accent); border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 600; cursor: pointer; font-size: 14px; }
 .story-viewer { position: relative; width: min(420px, 95vw); height: min(720px, 90vh); background: #12101a; border-radius: 18px; overflow: hidden; display: grid; place-items: center; color: #fff; }
-.story-viewer header { position: absolute; top: 0; left: 0; right: 0; padding: 14px; display: flex; align-items: center; gap: 10px; background: linear-gradient(rgba(0,0,0,0.65), transparent); z-index: 2; }
+.story-viewer header { position: absolute; top: 10px; left: 0; right: 0; padding: 14px; display: flex; align-items: center; gap: 10px; background: linear-gradient(rgba(0,0,0,0.65), transparent); z-index: 3; }
+.story-progress-bars { position: absolute; top: 8px; left: 10px; right: 10px; display: flex; gap: 4px; z-index: 4; }
+.story-progress-bars i { flex: 1; height: 2.5px; border-radius: 99px; background: rgba(255,255,255,0.35); }
+.story-progress-bars i.active { background: #ffffff; }
+.story-tap-nav { position: absolute; inset: 70px 0 60px; display: grid; grid-template-columns: 1fr 1fr; z-index: 2; pointer-events: none; }
+.story-tap-nav button { border: 0; background: transparent; pointer-events: auto; }
+.story-tap-nav button:disabled { pointer-events: none; }
 .story-viewer header span { margin-left: auto; font-size: 12px; opacity: 0.85; }
 .story-viewer header button { color: #fff; }
 .story-viewer img, .story-viewer video { width: 100%; height: 100%; object-fit: contain; }

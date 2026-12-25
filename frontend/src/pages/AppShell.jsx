@@ -671,6 +671,27 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     } catch (error) { onFlash(friendlyError(error), 'error'); return false }
   }
 
+  const requestDeleteStory = (storyId, onDeleted) => {
+    setConfirmState({
+      title: 'Delete this story?',
+      message: 'Your story will be permanently removed for everyone.',
+      confirmLabel: 'Delete story',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          await deleteDoc(doc(db, 'stories', storyId))
+          setStories((rows) => rows.filter((s) => s.id !== storyId))
+          onDeleted?.()
+          onFlash('Story deleted.')
+        } catch (error) {
+          onFlash(friendlyError(error), 'error')
+        } finally {
+          setConfirmState(null)
+        }
+      },
+    })
+  }
+
   const savePost = async (postId) => {
     try {
       const ref = doc(db, 'profiles', user.uid, 'savedPosts', postId)
@@ -1137,6 +1158,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   busy={busy}
                   onPublish={publishPost}
                   onCreateStory={createStory}
+                  onDeleteStory={requestDeleteStory}
                   onSave={savePost}
                   onEditPost={editPost}
                   onDeletePost={requestDeletePost}
@@ -1489,7 +1511,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
 
 function FeedView({
   posts, profile, stories, userId, savedIds, composer, setComposer, visibility, setVisibility,
-  mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onSave, onEditPost,
+  mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onDeleteStory, onSave, onEditPost,
   onDeletePost, onReact, onCommentReact, commentDrafts, setCommentDrafts, expanded, setExpanded,
   onComment, onEditComment, onDeleteComment, onLoadComments, commentLoading, hasMore, loadingMore, onLoadMore,
   onMessage, onNavigate, onReport,
@@ -1506,7 +1528,7 @@ function FeedView({
         <span className="pill-badge"><Sparkles size={14} /> Latest</span>
       </div>
 
-      <StoriesStrip stories={stories} profile={profile} onCreate={onCreateStory} />
+      <StoriesStrip stories={stories} profile={profile} onCreate={onCreateStory} onDelete={onDeleteStory} />
 
       <form className="card composer" onSubmit={onPublish}>
         <div className="composer-top">
@@ -1745,7 +1767,7 @@ function PostCard({
   )
 }
 
-function StoriesStrip({ stories, profile, onCreate }) {
+function StoriesStrip({ stories, profile, onCreate, onDelete }) {
   const [createOpen, setCreateOpen] = useState(false)
   const [file, setFile] = useState(null)
   const [caption, setCaption] = useState('')
@@ -1803,13 +1825,39 @@ function StoriesStrip({ stories, profile, onCreate }) {
       {active && (
         <div className="modal-backdrop" onClick={() => setViewer(null)}>
           <div className="story-viewer" onClick={(e) => e.stopPropagation()}>
+            <div className="story-progress-bars">
+              {viewer.items.map((item, idx) => (
+                <i key={item.id} className={idx <= viewer.index ? 'active' : ''} />
+              ))}
+            </div>
             <header>
               <Avatar profile={viewer.author} size="small" />
               <strong>{nameOf(viewer.author)}</strong>
               <span>{dateLabel(active.createdAt)}</span>
-              <button type="button" className="icon-btn" onClick={() => setViewer(null)}><X size={18} /></button>
+              {viewer.userId === profile?.id && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Delete story"
+                  title="Delete story"
+                  onClick={() => onDelete(active.id, () => {
+                    const remaining = viewer.items.filter((item) => item.id !== active.id)
+                    if (!remaining.length) setViewer(null)
+                    else setViewer({ ...viewer, items: remaining, index: Math.max(0, Math.min(viewer.index, remaining.length - 1)) })
+                  })}
+                >
+                  <Trash2 size={18} />
+                </button>
+              )}
+              <button type="button" className="icon-btn" aria-label="Close story" onClick={() => setViewer(null)}><X size={18} /></button>
             </header>
             {active.mediaType === 'video' ? <video src={active.mediaUrl} controls autoPlay playsInline /> : <img src={active.mediaUrl} alt={active.caption || 'Story'} />}
+            {viewer.items.length > 1 && (
+              <div className="story-tap-nav">
+                <button type="button" aria-label="Previous story" disabled={viewer.index === 0} onClick={() => setViewer((v) => v ? { ...v, index: Math.max(0, v.index - 1) } : null)} />
+                <button type="button" aria-label="Next story" disabled={viewer.index >= viewer.items.length - 1} onClick={() => setViewer((v) => v ? { ...v, index: Math.min(v.items.length - 1, v.index + 1) } : null)} />
+              </div>
+            )}
             {active.caption && <p className="story-caption">{active.caption}</p>}
           </div>
         </div>
