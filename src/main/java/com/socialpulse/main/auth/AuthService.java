@@ -2,6 +2,8 @@ package com.socialpulse.main.auth;
 
 import com.socialpulse.main.admin.AuditLogService;
 import com.socialpulse.main.cloud.TursoClient;
+import com.socialpulse.main.mail.EmailService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -36,21 +38,40 @@ public class AuthService {
     private final TursoClient turso;
     private final AuditLogService audit;
     private final Set<String> adminEmails;
-    private final boolean mailConfigured;
+    private final EmailService emailService;
+    private final boolean mailConfiguredFlag;
 
+    @Autowired
     public AuthService(
             TursoClient turso,
             AuditLogService audit,
-            @Value("${socialpulse.admin-emails:}") String configuredEmails,
-            @Value("${socialpulse.mail-configured:false}") boolean mailConfigured) {
+            EmailService emailService,
+            @Value("${socialpulse.admin-emails:}") String configuredEmails) {
         this.turso = turso;
         this.audit = audit;
-        this.mailConfigured = mailConfigured;
+        this.emailService = emailService;
+        this.mailConfiguredFlag = false;
         String emailList = configuredEmails == null ? "" : configuredEmails;
         this.adminEmails = Arrays.stream(emailList.split("[,;\\s]+"))
                 .map(AuthService::normalizeEmail)
                 .filter(value -> !value.isBlank())
                 .collect(Collectors.toUnmodifiableSet());
+    }
+
+    public AuthService(TursoClient turso, AuditLogService audit, String configuredEmails, boolean mailConfigured) {
+        this.turso = turso;
+        this.audit = audit;
+        this.emailService = null;
+        this.mailConfiguredFlag = mailConfigured;
+        String emailList = configuredEmails == null ? "" : configuredEmails;
+        this.adminEmails = Arrays.stream(emailList.split("[,;\\s]+"))
+                .map(AuthService::normalizeEmail)
+                .filter(value -> !value.isBlank())
+                .collect(Collectors.toUnmodifiableSet());
+    }
+
+    private boolean isMailConfigured() {
+        return emailService != null ? emailService.isConfigured() : mailConfiguredFlag;
     }
 
     public boolean isAdminEmail(String email) {
@@ -86,6 +107,14 @@ public class AuthService {
         }
         User user = buildUser(uid, email, displayName, now, false, false, null, 0, now);
         audit.log(uid, email, "auth.register", "user", uid, Map.of("consentVersion", safeConsent));
+        if (isMailConfigured()) {
+            try {
+                String verifyToken = generateSecureToken();
+                turso.query("INSERT INTO email_verifications (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
+                        sha256(verifyToken), uid, now, now + VERIFY_TTL_MS);
+                emailService.sendVerificationEmail(email, displayName, verifyToken);
+            } catch (Exception ignored) { /* Non-blocking on registration */ }
+        }
         return new AuthResult(user, createSession(uid, now, rememberMe));
     }
 
@@ -169,15 +198,21 @@ public class AuthService {
         requireDatabase();
         String email = normalizeEmail(emailInput);
         validateEmail(email);
-        List<Map<String, Object>> rows = turso.query("SELECT id, suspended FROM users WHERE email = ? LIMIT 1", email);
+        boolean mailConfigured = isMailConfigured();
+        boolean sent = false;
+        List<Map<String, Object>> rows = turso.query("SELECT id, display_name, suspended FROM users WHERE email = ? LIMIT 1", email);
         if (!rows.isEmpty() && !bool(rows.get(0).get("suspended"))) {
             String userId = text(rows.get(0).get("id"));
+            String displayName = text(rows.get(0).get("display_name"));
             long now = System.currentTimeMillis();
             String token = generateSecureToken();
             turso.query("DELETE FROM password_resets WHERE user_id = ? OR expires_at <= ?", userId, now);
             turso.query("INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                     sha256(token), userId, now, now + RESET_TTL_MS);
-            audit.log(userId, email, "auth.password_reset_requested", "user", userId, Map.of("mailConfigured", mailConfigured));
+            if (mailConfigured && emailService != null) {
+                sent = emailService.sendPasswordResetEmail(email, displayName, token);
+            }
+            audit.log(userId, email, "auth.password_reset_requested", "user", userId, Map.of("mailConfigured", mailConfigured, "sent", sent));
         }
         return Map.of(
                 "ok", true,
@@ -233,12 +268,21 @@ public class AuthService {
         turso.query("DELETE FROM email_verifications WHERE user_id = ? OR expires_at <= ?", user.uid(), now);
         turso.query("INSERT INTO email_verifications (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                 sha256(token), user.uid(), now, now + VERIFY_TTL_MS);
-        audit.log(user.uid(), user.email(), "auth.email_verification_requested", "user", user.uid(), Map.of("mailConfigured", mailConfigured));
+        boolean mailConfigured = isMailConfigured();
+        boolean sent = false;
+        if (mailConfigured && emailService != null) {
+            sent = emailService.sendVerificationEmail(user.email(), user.displayName(), token);
+        }
+        audit.log(user.uid(), user.email(), "auth.email_verification_requested", "user", user.uid(), Map.of("mailConfigured", mailConfigured, "sent", sent));
+        if (mailConfigured && !sent) {
+            throw new AuthException(502, "Could not send verification email via SMTP. Check SMTP_HOST, SMTP_PORT, SMTP_USERNAME, and SMTP_PASSWORD.");
+        }
         return Map.of(
                 "ok", true,
                 "mailConfigured", mailConfigured,
+                "sent", sent,
                 "message", mailConfigured
-                        ? "Verification email sent. Check your inbox."
+                        ? "Verification email sent to " + user.email() + ". Check your inbox (and spam folder)."
                         : "Verification request logged. Outbound email (SMTP) is not yet configured on this server.");
     }
 
