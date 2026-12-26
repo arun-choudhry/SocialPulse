@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
-  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
+  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, X,
 } from 'lucide-react'
@@ -112,6 +112,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const suggestedPeople = useMemo(() => profiles.filter((item) => item.id !== user.uid && !blockedIds.has(item.id) && !acceptedFriends.includes(item.id) && !inboundRequests.some((r) => r.requesterId === item.id) && !outboundRequests.some((r) => r.addresseeId === item.id)), [profiles, user.uid, blockedIds, acceptedFriends, inboundRequests, outboundRequests])
   const totalUnreadMessages = useMemo(() => Object.values(unreadByConv).reduce((sum, n) => sum + n, 0), [unreadByConv])
 
+  const profileRef = useRef(profile)
   const profileMapRef = useRef(profileMap)
   const callRef = useRef(null)
   const peerRef = useRef(null)
@@ -121,6 +122,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const remoteStreamRef = useRef(null)
   const pendingIceRef = useRef(new Map())
   const processedSignalsRef = useRef(new Set())
+  profileRef.current = profile
   profileMapRef.current = profileMap
   callRef.current = call
 
@@ -574,6 +576,36 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     const current = callRef.current
     if (sendEnd && current?.conversationId && current?.otherUserId && current?.callId) {
       sendSignal(current.conversationId, { type: 'end', callId: current.callId, from: user.uid, to: current.otherUserId }).catch(() => {})
+      const mode = current.mode === 'video' ? 'video' : 'voice'
+      let status
+      let durationSec = 0
+      if (current.incoming) {
+        status = 'declined'
+      } else if (current.answeredAt) {
+        status = 'ended'
+        durationSec = Math.max(1, Math.round((Date.now() - current.answeredAt) / 1000))
+      } else {
+        status = 'missed'
+      }
+      addDoc(collection(db, 'conversations', current.conversationId, 'messages'), {
+        senderId: user.uid,
+        body: `[[call:${status}:${mode}:${durationSec}]]`,
+        mediaUrl: '',
+        viewOnce: false,
+        readBy: [user.uid],
+        createdAt: serverTimestamp(),
+      }).catch(() => {})
+      if (status === 'missed') {
+        const label = mode === 'video' ? 'video' : 'voice'
+        pushNotification(
+          current.otherUserId,
+          'missed_call',
+          `Missed ${label} call from ${nameOf(profileRef.current)}`,
+          'Tap to open chat and call back',
+          'conversation',
+          current.conversationId,
+        )
+      }
     }
     if (sendEnd && current?.callId) {
       extraPeersRef.current.forEach(({ conversationId, uid }) => {
@@ -589,7 +621,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     remoteStreamRef.current?.getTracks().forEach((t) => t.stop()); remoteStreamRef.current = null
     window.__socialPulseCallActive = false
     callRef.current = null; setCall(null)
-  }, [sendSignal, user.uid])
+  }, [sendSignal, user.uid, pushNotification])
 
   useEffect(() => {
     const listeners = conversations.map((conversation) =>
@@ -2489,6 +2521,23 @@ function saveChatPrefs(convId, next) {
   try { window.localStorage.setItem(`socialpulse.chatPrefs.${convId}`, JSON.stringify(next)) } catch { /* ignore */ }
 }
 
+function parseCallEvent(body) {
+  if (typeof body !== 'string') return null
+  const m = body.match(/^\[\[call:(missed|declined|ended):(voice|video):(\d+)\]\]$/)
+  if (!m) return null
+  return { status: m[1], mode: m[2], durationSec: Number(m[3]) || 0 }
+}
+
+function formatCallDuration(sec) {
+  const s = Math.max(0, Number(sec) || 0)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  if (m < 60) return rem ? `${m}m ${rem}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  return `${h}h ${m % 60}m`
+}
+
 function MessagesView({
   conversations, unreadByConv = {}, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder,
   userId, profileMap, onSend, onDeleteForEveryone, onViewOnce, onPreviewImage, onCall,
@@ -2505,6 +2554,7 @@ function MessagesView({
   const [mediaTab, setMediaTab] = useState('shared') // 'shared' | 'media'
   const [prefs, setPrefs] = useState({})
   const [nicknameDraft, setNicknameDraft] = useState('')
+  const [msgMenuId, setMsgMenuId] = useState(null)
   const attachUrl = useObjectUrl(attachment)
   const visibleConversations = conversations.filter((c) => nameOf(c.person).toLowerCase().includes(filter.toLowerCase()))
 
@@ -2513,6 +2563,7 @@ function MessagesView({
     setChatSearchOpen(false)
     setChatSearch('')
     setActiveSection(null)
+    setMsgMenuId(null)
     const loaded = readChatPrefs(active?.id)
     setPrefs(loaded)
     setNicknameDraft(loaded.nickname || '')
@@ -2524,14 +2575,27 @@ function MessagesView({
     saveChatPrefs(active?.id, next)
   }
 
+  const hideMessageForMe = (msgId) => {
+    const current = Array.isArray(prefs.hiddenMsgIds) ? prefs.hiddenMsgIds : []
+    if (!current.includes(msgId)) updatePrefs({ hiddenMsgIds: [...current, msgId] })
+    setMsgMenuId(null)
+    onFlash?.('Message deleted for you.')
+  }
+
+  const hiddenSet = new Set(Array.isArray(prefs.hiddenMsgIds) ? prefs.hiddenMsgIds : [])
+  const visibleMessages = messages.filter((m) => !hiddenSet.has(m.id))
   const currentTheme = CHAT_THEMES.find((t) => t.id === prefs.theme) || CHAT_THEMES[0]
   const displayFriendName = prefs.nickname?.trim() || nameOf(active?.person)
   const disappearingLabel = prefs.disappearing === '24h' ? '24 hours' : prefs.disappearing === '7d' ? '7 days' : 'Off'
   const filteredMessages = chatSearch.trim()
-    ? messages.filter((m) => (m.body || '').toLowerCase().includes(chatSearch.trim().toLowerCase()))
-    : messages
-  const sharedMedia = messages.filter((m) => m.mediaUrl && !m.viewOnce && !m.deletedForEveryone)
-  const sharedLinks = messages.filter((m) => !m.deletedForEveryone && /https?:\/\/\S+/i.test(m.body || ''))
+    ? visibleMessages.filter((m) => {
+      const ev = parseCallEvent(m.body)
+      if (ev) return `${ev.status} ${ev.mode} call`.includes(chatSearch.trim().toLowerCase())
+      return (m.body || '').toLowerCase().includes(chatSearch.trim().toLowerCase())
+    })
+    : visibleMessages
+  const sharedMedia = visibleMessages.filter((m) => m.mediaUrl && !m.viewOnce && !m.deletedForEveryone)
+  const sharedLinks = visibleMessages.filter((m) => !m.deletedForEveryone && !parseCallEvent(m.body) && /https?:\/\/\S+/i.test(m.body || ''))
 
   const cycleDisappearing = () => {
     const order = ['off', '24h', '7d']
@@ -2768,23 +2832,93 @@ function MessagesView({
                 {filteredMessages.map((m) => {
                   const mine = m.senderId === userId
                   const seen = mine && Array.isArray(m.readBy) && m.readBy.some((id) => id !== userId)
+                  const callEv = !m.deletedForEveryone ? parseCallEvent(m.body) : null
+                  const timeStr = timestampDate(m.createdAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) || 'Sending…'
+
+                  if (callEv) {
+                    const isMissed = callEv.status === 'missed'
+                    const isDeclined = callEv.status === 'declined'
+                    const CallIcon = isMissed ? PhoneMissed : isDeclined ? PhoneOff : callEv.mode === 'video' ? Video : Phone
+                    const modeLabel = callEv.mode === 'video' ? 'video call' : 'voice call'
+                    const title = isMissed
+                      ? `Missed ${modeLabel}`
+                      : isDeclined
+                        ? `Declined ${modeLabel}`
+                        : `${mine ? 'Outgoing' : 'Incoming'} ${modeLabel}`
+                    const subtitle = callEv.status === 'ended' && callEv.durationSec > 0
+                      ? `${formatCallDuration(callEv.durationSec)} · ${timeStr}`
+                      : timeStr
+                    return (
+                      <div key={m.id} className={`msg-row call-event-row ${mine ? 'mine' : 'theirs'}`}>
+                        <div className={`call-log-card${isMissed ? ' is-missed' : ''}${isDeclined ? ' is-declined' : ''}`}>
+                          <span className="call-log-icon"><CallIcon size={17} /></span>
+                          <div className="call-log-copy">
+                            <strong>{title}</strong>
+                            <small>{subtitle}</small>
+                          </div>
+                          {isMissed && active?.person && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm call-back-btn"
+                              onClick={() => onCall(active.person, callEv.mode)}
+                            >
+                              Call back
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="icon-btn tiny msg-trash-btn"
+                            aria-label="Delete call log"
+                            title="Delete for me"
+                            onClick={() => hideMessageForMe(m.id)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  }
+
                   return (
                     <div key={m.id} className={`msg-row ${mine ? 'mine' : 'theirs'}`}>
                       {!mine && <button type="button" className="avatar-link" onClick={() => onNavigate?.(`/profile/${m.senderId}`)}><Avatar profile={profileMap.get(m.senderId)} size="tiny" /></button>}
-                      <div className="msg-bubble">
-                        {m.deletedForEveryone ? <p className="msg-deleted">Message deleted.</p> : (
-                          <>
-                            {m.body && <p>{m.body}</p>}
-                            {m.mediaUrl && (m.viewOnce
-                              ? (mine ? <span className="view-once-tag">View-once photo sent</span> : <button type="button" className="view-once-tag" onClick={() => onViewOnce(m)}>Open view-once photo</button>)
-                              : <button type="button" className="chat-img-btn" onClick={() => onPreviewImage(m.mediaUrl)}><img src={m.mediaUrl} alt="Chat photo" loading="lazy" /></button>)}
-                          </>
-                        )}
-                        <div className="msg-meta">
-                          <small>{timestampDate(m.createdAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) || 'Sending…'}</small>
-                          {mine && (seen ? <CheckCheck size={13} aria-label="Seen" /> : <Check size={13} aria-label="Sent" />)}
-                          {mine && !m.deletedForEveryone && <button type="button" className="msg-del" onClick={() => onDeleteForEveryone(m)}>Delete</button>}
+                      <div className="msg-bubble-wrap">
+                        <div className="msg-bubble">
+                          {m.deletedForEveryone ? <p className="msg-deleted">Message deleted.</p> : (
+                            <>
+                              {m.body && <p>{m.body}</p>}
+                              {m.mediaUrl && (m.viewOnce
+                                ? (mine ? <span className="view-once-tag">View-once photo sent</span> : <button type="button" className="view-once-tag" onClick={() => onViewOnce(m)}>Open view-once photo</button>)
+                                : <button type="button" className="chat-img-btn" onClick={() => onPreviewImage(m.mediaUrl)}><img src={m.mediaUrl} alt="Chat photo" loading="lazy" /></button>)}
+                            </>
+                          )}
+                          <div className="msg-meta">
+                            <small>{timeStr}</small>
+                            {mine && (seen ? <CheckCheck size={13} aria-label="Seen" /> : <Check size={13} aria-label="Sent" />)}
+                            <button
+                              type="button"
+                              className="msg-trash-btn"
+                              aria-label="Delete message"
+                              title="Delete message"
+                              onClick={() => setMsgMenuId((cur) => cur === m.id ? null : m.id)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         </div>
+                        {msgMenuId === m.id && (
+                          <div className={`msg-delete-menu${mine ? ' is-mine' : ''}`}>
+                            <button type="button" onClick={() => hideMessageForMe(m.id)}>
+                              <Trash2 size={13} /> Delete for me
+                            </button>
+                            {mine && !m.deletedForEveryone && (
+                              <button type="button" className="is-danger" onClick={() => { setMsgMenuId(null); onDeleteForEveryone(m) }}>
+                                <Trash2 size={13} /> Delete for everyone
+                              </button>
+                            )}
+                            <button type="button" onClick={() => setMsgMenuId(null)}>Cancel</button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )

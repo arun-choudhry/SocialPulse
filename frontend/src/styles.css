@@ -649,7 +649,92 @@ body.has-call-banner::before {
 .cd-link-row p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .msg-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-deleted { font-style: italic; opacity: 0.7; }
-.msg-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; opacity: 0.8; justify-content: flex-end; }
+.msg-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; opacity: 0.85; justify-content: flex-end; }
+.msg-bubble-wrap { max-width: 78%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; position: relative; }
+.msg-row.mine .msg-bubble-wrap { align-items: flex-end; }
+.msg-bubble-wrap .msg-bubble { max-width: 100%; }
+.msg-trash-btn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  padding: 2px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+.msg-trash-btn:hover { opacity: 1; transform: scale(1.1); }
+.msg-delete-menu {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  z-index: 6;
+}
+.msg-delete-menu button {
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 9px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.msg-delete-menu button:hover { background: var(--surface-hover); }
+.msg-delete-menu button.is-danger { color: var(--danger); }
+.msg-delete-menu button.is-danger:hover { background: var(--danger-soft); }
+
+/* Call & Missed Call Event Cards in Chat */
+.call-event-row { margin: 2px 0; }
+.call-log-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  max-width: min(320px, 86%);
+}
+.call-log-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.call-log-card.is-missed {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--line));
+}
+.call-log-card.is-missed .call-log-icon {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+.call-log-card.is-declined .call-log-icon {
+  background: var(--surface-hover);
+  color: var(--muted);
+}
+.call-log-copy { flex: 1; min-width: 0; }
+.call-log-copy strong { display: block; font-size: 13.5px; font-weight: 700; color: var(--ink); }
+.call-log-copy small { display: block; font-size: 11.5px; color: var(--muted); }
+.call-log-card.is-missed .call-log-copy strong { color: var(--danger); }
+.call-back-btn { padding: 5px 10px; font-size: 12px; flex: none; }
 .msg-del { border: 0; background: transparent; color: inherit; font-size: 11px; text-decoration: underline; padding: 0; }
 .chat-img-btn { display: block; border: 0; background: transparent; padding: 0; margin-top: 6px; }
 .chat-img-btn img { max-width: 220px; border-radius: 9px; display: block; }
