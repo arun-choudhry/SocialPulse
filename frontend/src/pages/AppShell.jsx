@@ -982,11 +982,17 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     if ((!body && !file) || !activeConversation) return false
     try {
       const mediaUrl = file ? await uploadCloudinaryFile(file, 'messages') : ''
-      await addDoc(collection(db, 'conversations', activeConversation.id, 'messages'), {
+      const payload = {
         senderId: user.uid, body, readBy: [user.uid],
         ...(mediaUrl ? { mediaUrl, mediaType: 'image', viewOnce: Boolean(attachment.viewOnce) } : {}),
         createdAt: serverTimestamp(),
-      })
+      }
+      const created = await addDoc(collection(db, 'conversations', activeConversation.id, 'messages'), payload)
+      if (created?.id) {
+        setMessages((prev) => prev.some((m) => m.id === created.id) ? prev : [...prev, {
+          id: created.id, ...payload, createdAt: Timestamp.now(),
+        }])
+      }
       const recipientId = activeConversation.person?.id
       if (recipientId) pushNotification(recipientId, 'message', `New message from ${nameOf(profile)}`, body.slice(0, 80) || 'Sent a photo', 'conversation', activeConversation.id)
       form.reset()
@@ -995,7 +1001,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   }
 
   const deleteMessageForEveryone = (message) => {
-    if (!activeConversation || message.senderId !== user.uid || message.deletedForEveryone) return
+    const convId = activeConversation?.id
+    if (!convId || message.senderId !== user.uid || message.deletedForEveryone) return
     setConfirmState({
       title: 'Delete message for everyone?',
       message: 'This message and any attached photo will be cleared for both participants.',
@@ -1003,12 +1010,20 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       danger: true,
       onConfirm: async () => {
         try {
-          await updateDoc(doc(db, 'conversations', activeConversation.id, 'messages', message.id), {
-            body: '', mediaUrl: null, mediaType: null, viewOnce: false, deletedForEveryone: true,
-          })
+          const patch = { body: '', mediaUrl: null, mediaType: null, viewOnce: false, deletedForEveryone: true }
+          await updateDoc(doc(db, 'conversations', convId, 'messages', message.id), patch)
+          setMessages((prev) => prev.map((m) => m.id === message.id ? { ...m, ...patch } : m))
           onFlash('Message deleted.')
-        } catch (error) { onFlash(friendlyError(error), 'error') }
-        finally { setConfirmState(null) }
+        } catch (error) {
+          // Fallback: if update fails (e.g. legacy document format), hard-delete own message
+          try {
+            await deleteDoc(doc(db, 'conversations', convId, 'messages', message.id))
+            setMessages((prev) => prev.filter((m) => m.id !== message.id))
+            onFlash('Message deleted.')
+          } catch {
+            onFlash(friendlyError(error), 'error')
+          }
+        } finally { setConfirmState(null) }
       },
     })
   }
@@ -2907,7 +2922,10 @@ function MessagesView({
                           </div>
                         </div>
                         {msgMenuId === m.id && (
-                          <div className={`msg-delete-menu${mine ? ' is-mine' : ''}`}>
+                          <div
+                            className={`msg-delete-menu${mine ? ' is-mine' : ''}`}
+                            ref={(el) => { el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }}
+                          >
                             <button type="button" onClick={() => hideMessageForMe(m.id)}>
                               <Trash2 size={13} /> Delete for me
                             </button>
