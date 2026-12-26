@@ -157,7 +157,7 @@ export function onSnapshot(reference, next, error) {
 
   const getInterval = () => {
     const inCall = Boolean(window.__socialPulseCallActive)
-    if (isSignal) return inCall ? 750 : 4000
+    if (isSignal) return inCall ? 500 : 3500
     if (isMessage) return inCall ? 6000 : 3000
     return inCall ? 30000 : 12000
   }
@@ -199,12 +199,20 @@ export function onSnapshot(reference, next, error) {
       poll()
     }
   }
+  const onCallWake = () => {
+    if (isSignal && active) {
+      window.clearTimeout(timer)
+      poll()
+    }
+  }
   document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('socialpulse:call-wake', onCallWake)
   poll()
 
   return () => {
     active = false
     window.clearTimeout(timer)
     document.removeEventListener('visibilitychange', onVisibility)
+    window.removeEventListener('socialpulse:call-wake', onCallWake)
   }
 }

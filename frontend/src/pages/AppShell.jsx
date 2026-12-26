@@ -4,7 +4,7 @@ import {
   CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
   MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2,
-  UserCheck, UserPlus, UserRound, Users, Video, VideoOff, X,
+  UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, X,
 } from 'lucide-react'
 import {
   changePassword, deleteAccount, requestEmailVerification, signOut, updateProfile,
@@ -503,7 +503,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       : false,
   })
 
-  const waitForIceGathering = (pc, maxMs = 900) => new Promise((resolve) => {
+  const waitForIceGathering = (pc, maxMs = 450) => new Promise((resolve) => {
     if (pc.iceGatheringState === 'complete') { resolve(); return }
     let settled = false
     const done = () => {
@@ -527,8 +527,16 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     let trickleSent = 0
     remoteStreamRef.current = remoteStream
     pc.ontrack = (event) => {
-      event.streams[0]?.getTracks().forEach((track) => remoteStream.addTrack(track))
+      const incomingTracks = event.streams?.[0]?.getTracks?.() || []
+      const allTracks = incomingTracks.length ? incomingTracks : (event.track ? [event.track] : [])
+      allTracks.forEach((track) => {
+        track.enabled = true
+        if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
+          remoteStream.addTrack(track)
+        }
+      })
       setCall((c) => c ? { ...c, remoteStream, ...(remoteStream.getTracks().length ? { answeredAt: c.answeredAt || Date.now() } : {}) } : c)
+      setCallVersion((v) => v + 1)
     }
     pc.onicecandidate = (event) => {
       // Primary candidates are embedded inside the offer/answer SDP; only trickle a few late ones.
@@ -585,8 +593,17 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
 
   useEffect(() => {
     const listeners = conversations.map((conversation) =>
-      onSnapshot(query(collection(db, 'conversations', conversation.id, 'signals'), where('to', '==', user.uid)), (snapshot) => {
-        snapshot.docChanges().filter((c) => c.type === 'added').forEach((change) => {
+      onSnapshot(
+        query(
+          collection(db, 'conversations', conversation.id, 'signals'),
+          where('to', '==', user.uid),
+          orderBy('createdAt', 'desc'),
+          limit(40),
+        ),
+        (snapshot) => {
+          // Process newest signals in chronological order (offers before answers/ice).
+          const changes = snapshot.docChanges().filter((c) => c.type === 'added').reverse()
+          changes.forEach((change) => {
           const payload = { id: change.doc.id, ...change.doc.data() }
           if (processedSignalsRef.current.has(payload.id)) return
           processedSignalsRef.current.add(payload.id)
@@ -985,13 +1002,15 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       const callId = crypto.randomUUID()
       localStreamRef.current = stream
       window.__socialPulseCallActive = true
-      setCall({ callId, mode, conversationId: conv.id, otherUserId: person.id, person, localStream: stream, connectionState: 'calling', outgoing: true })
+      window.dispatchEvent(new Event('socialpulse:call-wake'))
+      setCall({ callId, mode, conversationId: conv.id, otherUserId: person.id, person, localStream: stream, connectionState: 'calling', outgoing: true, speakerOff: false })
       const pc = makePeer(conv.id, person.id, callId, mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
-      await waitForIceGathering(pc, 900)
+      await waitForIceGathering(pc, 450)
       await sendSignal(conv.id, { type: 'offer', callId, mode, from: user.uid, to: person.id, description: pc.localDescription.toJSON() })
+      window.dispatchEvent(new Event('socialpulse:call-wake'))
       setActiveConversation(conv); onNavigate('/messages')
     } catch (error) { finishCall(false); onFlash(friendlyError(error), 'error') }
   }
@@ -1003,7 +1022,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       const stream = await navigator.mediaDevices.getUserMedia(getCallMediaConstraints(incoming.mode))
       localStreamRef.current = stream
       window.__socialPulseCallActive = true
-      setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting', answeredAt: c.answeredAt || Date.now() }))
+      window.dispatchEvent(new Event('socialpulse:call-wake'))
+      setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting', answeredAt: c.answeredAt || Date.now(), speakerOff: false }))
       const pc = makePeer(incoming.conversationId, incoming.otherUserId, incoming.callId, incoming.mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       await pc.setRemoteDescription(incoming.offer)
@@ -1013,8 +1033,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       pendingIceRef.current.delete(incoming.callId)
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
-      await waitForIceGathering(pc, 900)
+      await waitForIceGathering(pc, 450)
       await sendSignal(incoming.conversationId, { type: 'answer', callId: incoming.callId, from: user.uid, to: incoming.otherUserId, description: pc.localDescription.toJSON() })
+      window.dispatchEvent(new Event('socialpulse:call-wake'))
     } catch (error) { finishCall(); onFlash(friendlyError(error), 'error') }
   }
 
@@ -1025,6 +1046,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     }
     extraPeersRef.current.forEach((entry) => list.push(entry))
     return list
+  }
+
+  const toggleSpeaker = () => {
+    setCall((c) => c ? { ...c, speakerOff: !c.speakerOff } : c)
+    setCallVersion((v) => v + 1)
   }
 
   const toggleCallTrack = async (kind) => {
@@ -1773,6 +1799,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
           onAccept={acceptCall}
           onEnd={() => finishCall()}
           onToggleTrack={toggleCallTrack}
+          onToggleSpeaker={toggleSpeaker}
           onToggleScreenShare={toggleScreenShare}
           onSwitchCamera={switchCamera}
           onInvite={inviteFriendToCall}
@@ -3374,8 +3401,9 @@ function hasLiveVideo(stream) {
   return Boolean(stream?.getVideoTracks?.().some((t) => t.readyState === 'live' && t.enabled !== false))
 }
 
-function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleScreenShare, onSwitchCamera, onInvite, version }) {
+function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleSpeaker, onToggleScreenShare, onSwitchCamera, onInvite, version }) {
   const remoteRef = useRef(null)
+  const remoteAudioRef = useRef(null)
   const localRef = useRef(null)
   const stageRef = useRef(null)
   const dragRef = useRef(null)
@@ -3396,11 +3424,27 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const isMiniVideo = viewMode === 'pip-video' && !nativePip && call.mode === 'video' && (remoteHasVideo || localHasVideo)
   const isMiniPill = (viewMode === 'bar' || nativePip || (viewMode === 'pip-video' && !isMiniVideo))
 
+  // Dedicated persistent remote audio player — guarantees audible sound on every browser & call mode.
+  useEffect(() => {
+    const audioEl = remoteAudioRef.current
+    const stream = call.remoteStream
+    if (!audioEl || !stream) return undefined
+    const syncAudio = () => {
+      if (audioEl.srcObject !== stream) audioEl.srcObject = stream
+      audioEl.volume = 1
+      audioEl.muted = Boolean(call.speakerOff)
+      if (!call.speakerOff) audioEl.play?.().catch(() => {})
+    }
+    syncAudio()
+    stream.addEventListener('addtrack', syncAudio)
+    return () => stream.removeEventListener('addtrack', syncAudio)
+  }, [call.remoteStream, call.speakerOff, version])
+
   useEffect(() => {
     const el = remoteRef.current
     if (!el) return undefined
-    if (call.remoteStream && el.srcObject !== call.remoteStream) {
-      el.srcObject = call.remoteStream
+    if (call.remoteStream) {
+      if (el.srcObject !== call.remoteStream) el.srcObject = call.remoteStream
       el.play?.().catch(() => {})
     }
     const handleLeavePip = () => {
@@ -3655,15 +3699,16 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
       >
         {/* Persistent media stage — never unmounted during PiP/minimize */}
         <div className="call-fullscreen-stage">
-          {call.mode === 'video' ? (
+          {/* Dedicated persistent audio element for both voice & video calls */}
+          <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
+          {call.mode === 'video' && (
             <video
               className={`call-remote-full${!remoteHasVideo ? ' is-hidden' : ''}`}
               ref={remoteRef}
               autoPlay
               playsInline
+              muted
             />
-          ) : (
-            <audio ref={remoteRef} autoPlay playsInline style={{ display: 'none' }} />
           )}
           {posterMode && (
             <div className="call-poster-bg" aria-hidden="true">
@@ -3842,20 +3887,33 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
                     <span className="call-ctrl-circle"><PhoneOff size={22} /></span>
                     <small>Decline</small>
                   </button>
-                  <button type="button" className="call-ctrl-btn accept" onClick={onAccept}>
+                  <button type="button" className="call-ctrl-btn accept" onClick={() => { remoteAudioRef.current?.play?.().catch(() => {}); onAccept() }}>
                     <span className="call-ctrl-circle"><Phone size={22} /></span>
                     <small>Accept</small>
                   </button>
                 </>
               ) : (
                 <>
-                  <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => onToggleTrack('audio')}>
-                    <span className="call-ctrl-circle">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
-                    <small>{call.muted ? 'Unmute' : 'Mute'}</small>
+                  <button
+                    type="button"
+                    className={`call-ctrl-btn${!call.speakerOff ? ' is-speaker-on' : ' active'}`}
+                    aria-label={call.speakerOff ? 'Turn speaker on' : 'Mute speaker'}
+                    onClick={() => {
+                      const audioEl = remoteAudioRef.current
+                      if (audioEl && call.speakerOff) audioEl.play?.().catch(() => {})
+                      onToggleSpeaker?.()
+                    }}
+                  >
+                    <span className="call-ctrl-circle">{call.speakerOff ? <VolumeX size={20} /> : <Volume2 size={20} />}</span>
+                    <small>{call.speakerOff ? 'Muted out' : 'Speaker'}</small>
                   </button>
                   <button type="button" className={`call-ctrl-btn${call.cameraOff ? ' active' : ''}`} onClick={() => onToggleTrack('video')}>
                     <span className="call-ctrl-circle">{call.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}</span>
                     <small>{call.mode === 'voice' ? 'Video' : call.cameraOff ? 'Cam off' : 'Cam on'}</small>
+                  </button>
+                  <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => onToggleTrack('audio')}>
+                    <span className="call-ctrl-circle">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
+                    <small>{call.muted ? 'Unmute' : 'Mute'}</small>
                   </button>
                   <button type="button" className={`call-ctrl-btn${call.sharingScreen ? ' sharing' : ''}`} onClick={onToggleScreenShare}>
                     <span className="call-ctrl-circle">{call.sharingScreen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}</span>

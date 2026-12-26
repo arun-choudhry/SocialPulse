@@ -951,10 +951,13 @@ body.has-call-banner::before {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   padding: 0;
-  width: min(440px, calc(100vw - 24px));
+  width: min(320px, calc(100vw - 48px));
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 18px;
+}
+.call-controls-dock.is-poster .call-ctrl-btn.is-speaker-on .call-ctrl-circle {
+  background: rgba(255, 255, 255, 0.34);
 }
 .call-controls-dock.is-poster.is-incoming {
   display: flex;
@@ -1221,14 +1224,20 @@ body.has-call-banner::before {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 14px;
-  padding: 10px 18px;
+  gap: 10px;
+  padding: 10px 14px;
+  max-width: calc(100vw - 16px);
   border-radius: 999px;
   background: rgba(20, 18, 28, 0.56);
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   border: 1px solid rgba(255,255,255,0.22);
   box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+}
+@media (max-width: 420px) {
+  .call-controls-dock:not(.is-poster) { gap: 7px; padding: 8px 10px; }
+  .call-controls-dock:not(.is-poster) .call-ctrl-circle { width: 40px; height: 40px; }
+  .call-controls-dock:not(.is-poster) .call-ctrl-btn small { font-size: 10px; }
 }
 .call-participants-bar.floating {
   position: relative;
