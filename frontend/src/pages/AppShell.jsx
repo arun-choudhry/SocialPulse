@@ -82,6 +82,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const [call, setCall] = useState(null)
   const [callVersion, setCallVersion] = useState(0)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [highlightedPostId, setHighlightedPostId] = useState(null)
+  const [friendsTab, setFriendsTab] = useState('Discover')
   const [reportTarget, setReportTarget] = useState(null)
   const [confirmState, setConfirmState] = useState(null)
   const [cameraOpen, setCameraOpen] = useState(false)
@@ -1153,6 +1155,87 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     } catch { /* ignore */ }
   }
 
+  const markNotificationRead = async (id) => {
+    const target = notifications.find((i) => i.id === id)
+    if (!target || target.read) return
+    setNotifications((list) => list.map((i) => i.id === id ? { ...i, read: true } : i))
+    setUnreadNotifications((c) => Math.max(0, c - 1))
+    await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {})
+  }
+
+  const openNotification = async (n) => {
+    if (!n) return
+    setNotificationsOpen(false)
+    if (!n.read) markNotificationRead(n.id)
+    const type = String(n.type || '').toLowerCase()
+    const targetType = String(n.targetType || '').toLowerCase()
+    const targetId = n.targetId || ''
+
+    if (targetType === 'conversation' || type === 'message' || type === 'dm' || type === 'call' || type === 'missed_call') {
+      const match = conversations.find((c) => (targetId && c.id === targetId) || (n.actorId && c.person?.id === n.actorId))
+      if (match) {
+        setActiveConversation(match)
+        onNavigate('/messages')
+        await loadMessages(match.id)
+        return
+      }
+      const person = n.actorId ? profileMap.get(n.actorId) : null
+      if (person && acceptedFriends.includes(person.id)) {
+        await openChat(person)
+        return
+      }
+      onNavigate('/messages')
+      return
+    }
+
+    if (targetType === 'post' || type === 'like' || type === 'reaction' || type === 'comment' || type === 'reply' || type === 'post') {
+      if (targetId) {
+        setHighlightedPostId(targetId)
+        if (type === 'comment' || type === 'reply') {
+          setExpanded((prev) => ({ ...prev, [targetId]: true }))
+          const post = posts.find((p) => p.id === targetId)
+          if (!post?.commentsLoaded) loadComments(targetId)
+        }
+      }
+      onNavigate('/feed')
+      return
+    }
+
+    if (type === 'friend_request' || type === 'follow_request') {
+      setFriendsTab('Requests')
+      onNavigate('/friends')
+      return
+    }
+
+    if (targetType === 'user' || type === 'friend_accepted' || type === 'follow') {
+      const uid = targetId || n.actorId
+      if (uid) { onNavigate(`/profile/${uid}`); return }
+      onNavigate('/friends')
+      return
+    }
+
+    if (type.includes('report') || type.includes('moderation') || type.includes('admin')) {
+      onNavigate(isAdmin ? '/admin/reports' : '/settings')
+      return
+    }
+
+    if (n.actorId) { onNavigate(`/profile/${n.actorId}`); return }
+    onNavigate('/feed')
+  }
+
+  useEffect(() => {
+    if (page !== 'Feed' || !highlightedPostId) return undefined
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-post-id="${CSS.escape(highlightedPostId)}"]`)
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 120)
+    const clearTimer = window.setTimeout(() => setHighlightedPostId(null), 3200)
+    return () => {
+      window.clearTimeout(scrollTimer)
+      window.clearTimeout(clearTimer)
+    }
+  }, [page, highlightedPostId, posts.length])
+
   const signOutNow = async () => {
     finishCall()
     await signOut()
@@ -1262,13 +1345,26 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   <strong>Notifications</strong>
                   <button type="button" className="text-link" onClick={() => { setNotificationsOpen(false); onNavigate('/notifications') }}>See all</button>
                 </div>
-                {notifications.slice(0, 5).map((n) => (
-                  <div key={n.id} className={`popover-item${n.read ? '' : ' unread'}`}>
-                    <strong>{n.title}</strong>
-                    {n.body && <p>{n.body}</p>}
-                    <small>{dateLabel(n.createdAt)}</small>
-                  </div>
-                ))}
+                {notifications.slice(0, 5).map((n) => {
+                  const meta = notificationMeta(n)
+                  const Icon = meta.icon
+                  return (
+                    <button
+                      type="button"
+                      key={n.id}
+                      className={`popover-item popover-item-btn${n.read ? '' : ' unread'}`}
+                      onClick={() => openNotification(n)}
+                    >
+                      <span className={`notif-mini-icon ${meta.tone}`}><Icon size={14} /></span>
+                      <span className="popover-item-copy">
+                        <strong>{n.title}</strong>
+                        {n.body && <p>{n.body}</p>}
+                        <small>{dateLabel(n.createdAt)} · {meta.label}</small>
+                      </span>
+                      <ChevronRight size={14} className="notif-chevron" />
+                    </button>
+                  )
+                })}
                 {!notifications.length && <p className="popover-empty">You’re all caught up.</p>}
               </div>
             )}
@@ -1386,6 +1482,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   onMessage={openChat}
                   onNavigate={onNavigate}
                   onReport={setReportTarget}
+                  highlightedPostId={highlightedPostId}
                 />
               )}
 
@@ -1415,6 +1512,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   onNavigate={onNavigate}
                   search={search}
                   setSearch={setSearch}
+                  tab={friendsTab}
+                  setTab={setFriendsTab}
                 />
               )}
 
@@ -1474,14 +1573,13 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   notifications={notifications}
                   unreadCount={unreadNotifications}
                   onMarkAllRead={markAllNotificationsRead}
-                  onMarkRead={async (id) => {
-                    await apiRequest(`/api/notifications/${id}/read`, { method: 'PATCH' }).catch(() => {})
-                    setNotifications((list) => list.map((i) => i.id === id ? { ...i, read: true } : i))
-                    setUnreadNotifications((c) => Math.max(0, c - 1))
-                  }}
+                  onOpen={openNotification}
+                  onMarkRead={markNotificationRead}
                   onDelete={async (id) => {
                     await apiRequest(`/api/notifications/${id}`, { method: 'DELETE' }).catch(() => {})
+                    const target = notifications.find((i) => i.id === id)
                     setNotifications((list) => list.filter((i) => i.id !== id))
+                    if (target && !target.read) setUnreadNotifications((c) => Math.max(0, c - 1))
                   }}
                 />
               )}
@@ -1743,7 +1841,7 @@ function FeedView({
   mediaFile, setMediaFile, gifUrl, setGifUrl, busy, onPublish, onCreateStory, onDeleteStory, onSave, onEditPost,
   onDeletePost, onReact, onCommentReact, commentDrafts, setCommentDrafts, expanded, setExpanded,
   onComment, onEditComment, onDeleteComment, onLoadComments, commentLoading, hasMore, loadingMore, onLoadMore,
-  onMessage, onNavigate, onReport,
+  onMessage, onNavigate, onReport, highlightedPostId,
 }) {
   const [showGifInput, setShowGifInput] = useState(false)
   const previewUrl = useObjectUrl(mediaFile)
@@ -1796,6 +1894,7 @@ function FeedView({
         <PostCard
           key={post.id}
           post={post}
+          highlighted={highlightedPostId === post.id}
           owned={post.userId === userId}
           userId={userId}
           saved={savedIds.includes(post.id)}
@@ -1835,7 +1934,7 @@ function FeedView({
 }
 
 function PostCard({
-  post, owned, userId, saved, onSave, onEditPost, onDeletePost, onReact, onCommentReact,
+  post, highlighted = false, owned, userId, saved, onSave, onEditPost, onDeletePost, onReact, onCommentReact,
   commentDraft, setCommentDraft, expanded, toggleExpanded, onComment, onEditComment, onDeleteComment,
   onLoadOlderComments, commentsLoading, onMessage, onNavigate, onReport,
 }) {
@@ -1861,7 +1960,7 @@ function PostCard({
   const VisIcon = post.visibility === 'private' ? Lock : post.visibility === 'friends' ? Users : Globe
 
   return (
-    <article className="card post-card">
+    <article className={`card post-card${highlighted ? ' is-highlighted' : ''}`} data-post-id={post.id}>
       <header className="post-header">
         <button type="button" className="post-author" onClick={() => onNavigate(`/profile/${post.userId}`)}>
           <Avatar profile={post.author} />
@@ -2122,9 +2221,11 @@ function ReelsView({ reels, onReact, onNavigate }) {
 function FriendsView({
   userId, profiles, searchResults, accepted, incoming, outgoing, follows, followers,
   followRequests, onRequest, onAccept, onDecline, onFollow, onApproveFollow, onRejectFollow,
-  onBlock, onMessage, onNavigate, search, setSearch,
+  onBlock, onMessage, onNavigate, search, setSearch, tab: controlledTab, setTab: setControlledTab,
 }) {
-  const [tab, setTab] = useState('Discover')
+  const [localTab, setLocalTab] = useState('Discover')
+  const tab = controlledTab || localTab
+  const setTab = setControlledTab || setLocalTab
   const friends = profiles.filter((p) => accepted.includes(p.id))
   const source = search.trim().length >= 2 ? searchResults : profiles
   const discover = source.filter((p) => p.id !== userId && !accepted.includes(p.id))
@@ -2392,7 +2493,34 @@ function CallsView({ friends, onCall }) {
   )
 }
 
-function NotificationsView({ notifications, unreadCount, onMarkAllRead, onMarkRead, onDelete }) {
+function notificationMeta(n) {
+  const type = String(n?.type || '').toLowerCase()
+  const targetType = String(n?.targetType || '').toLowerCase()
+  if (targetType === 'conversation' || type === 'message' || type === 'dm' || type === 'call' || type === 'missed_call') {
+    return { icon: Send, tone: 'tone-message', label: 'Open chat' }
+  }
+  if (type === 'comment' || type === 'reply') {
+    return { icon: MessageCircle, tone: 'tone-comment', label: 'View comments' }
+  }
+  if (type === 'like' || type === 'reaction') {
+    return { icon: Heart, tone: 'tone-like', label: 'View post' }
+  }
+  if (targetType === 'post' || type === 'post') {
+    return { icon: Sparkles, tone: 'tone-post', label: 'View post' }
+  }
+  if (type === 'friend_request' || type === 'follow_request') {
+    return { icon: UserPlus, tone: 'tone-friend', label: 'View requests' }
+  }
+  if (type === 'friend_accepted' || type === 'follow' || targetType === 'user') {
+    return { icon: UserCheck, tone: 'tone-friend', label: 'View profile' }
+  }
+  if (type.includes('report') || type.includes('moderation') || type.includes('admin')) {
+    return { icon: Shield, tone: 'tone-mod', label: 'Open review' }
+  }
+  return { icon: Bell, tone: 'tone-default', label: 'Open' }
+}
+
+function NotificationsView({ notifications, unreadCount, onMarkAllRead, onOpen, onMarkRead, onDelete }) {
   return (
     <div className="stack-page">
       <div className="page-heading">
@@ -2400,20 +2528,36 @@ function NotificationsView({ notifications, unreadCount, onMarkAllRead, onMarkRe
         {unreadCount > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={onMarkAllRead}><CheckCheck size={15} /> Mark all read</button>}
       </div>
       <div className="card notif-list">
-        {notifications.map((n) => (
-          <div key={n.id} className={`notif-row${n.read ? '' : ' unread'}`}>
-            <div className="notif-icon"><Bell size={16} /></div>
-            <div className="notif-copy">
-              <strong>{n.title}</strong>
-              {n.body && <p>{n.body}</p>}
-              <small>{dateLabel(n.createdAt)}</small>
+        {notifications.map((n) => {
+          const meta = notificationMeta(n)
+          const Icon = meta.icon
+          return (
+            <div
+              key={n.id}
+              className={`notif-row is-clickable${n.read ? '' : ' unread'}`}
+              role="button"
+              tabIndex={0}
+              onClick={() => onOpen(n)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(n) }
+              }}
+            >
+              <div className={`notif-icon ${meta.tone}`}><Icon size={16} /></div>
+              <div className="notif-copy">
+                <strong>{n.title}</strong>
+                {n.body && <p>{n.body}</p>}
+                <div className="notif-meta-line">
+                  <small>{dateLabel(n.createdAt)}</small>
+                  <span className="notif-action-hint">{meta.label} <ChevronRight size={12} /></span>
+                </div>
+              </div>
+              <div className="table-actions" onClick={(e) => e.stopPropagation()}>
+                {!n.read && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onMarkRead(n.id)}>Read</button>}
+                <button type="button" className="icon-btn tiny" onClick={() => onDelete(n.id)} aria-label="Delete notification"><Trash2 size={14} /></button>
+              </div>
             </div>
-            <div className="table-actions">
-              {!n.read && <button type="button" className="btn btn-secondary btn-sm" onClick={() => onMarkRead(n.id)}>Read</button>}
-              <button type="button" className="icon-btn tiny" onClick={() => onDelete(n.id)} aria-label="Delete notification"><Trash2 size={14} /></button>
-            </div>
-          </div>
-        ))}
+          )
+        })}
         {!notifications.length && <EmptyState icon={<Bell size={22} />} title="All caught up" text="Likes, comments, follows, messages, and moderation notices appear here." />}
       </div>
     </div>
