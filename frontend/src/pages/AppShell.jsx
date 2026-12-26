@@ -882,70 +882,101 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, setTheme,
 
   const requestFriend = async (personId) => {
     const id = pairId(user.uid, personId)
-    try {
-      const existing = await getDoc(doc(db, 'friendRequests', id))
-      if (existing.exists()) {
-        if (existing.data().status === 'accepted') { onFlash('You are already friends.'); return }
-        if (existing.data().addresseeId === user.uid) {
-          await updateDoc(doc(db, 'friendRequests', id), { status: 'accepted' })
-          pushNotification(personId, 'friend_accepted', `${nameOf(profile)} accepted your friend request`, '', 'user', user.uid)
-          onFlash('You are friends now!')
-          await loadData(false)
-          return
-        }
-        onFlash('Friend request already sent.'); return
+    const existingLocal = friendRequests.find((r) => r.id === id)
+    if (existingLocal) {
+      if (existingLocal.status === 'accepted') { onFlash('You are already friends.'); return }
+      if (existingLocal.addresseeId === user.uid) {
+        await acceptFriend(existingLocal)
+        return
       }
+      onFlash('Friend request already sent.'); return
+    }
+    const optimistic = { id, requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: Timestamp.now() }
+    setFriendRequests((rows) => [...rows.filter((r) => r.id !== id), optimistic])
+    onFlash(`Friend request sent to ${nameOf(profileMap.get(personId))}.`)
+    try {
       await setDoc(doc(db, 'friendRequests', id), { requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: serverTimestamp() })
       pushNotification(personId, 'friend_request', `${nameOf(profile)} sent you a friend request`, '', 'user', user.uid)
-      onFlash(`Friend request sent to ${nameOf(profileMap.get(personId))}.`)
-      await loadData(false)
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+    } catch (error) {
+      setFriendRequests((rows) => rows.filter((r) => r.id !== id))
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const acceptFriend = async (request) => {
+    const prev = friendRequests
+    setFriendRequests((rows) => rows.map((r) => r.id === request.id ? { ...r, status: 'accepted' } : r))
+    onFlash('You are friends now!')
     try {
       await updateDoc(doc(db, 'friendRequests', request.id), { status: 'accepted' })
       pushNotification(request.requesterId, 'friend_accepted', `${nameOf(profile)} accepted your friend request`, '', 'user', user.uid)
-      onFlash('You are friends now!')
-      await loadData(false)
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+    } catch (error) {
+      setFriendRequests(prev)
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const declineFriend = async (request) => {
-    try { await deleteDoc(doc(db, 'friendRequests', request.id)); await loadData(false) }
-    catch (error) { onFlash(friendlyError(error), 'error') }
+    const prev = friendRequests
+    setFriendRequests((rows) => rows.filter((r) => r.id !== request.id))
+    try {
+      await deleteDoc(doc(db, 'friendRequests', request.id))
+    } catch (error) {
+      setFriendRequests(prev)
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const toggleFollow = async (targetProfile) => {
     const id = `${user.uid}__${targetProfile.id}`
     const existing = myFollows.find((f) => f.followingId === targetProfile.id)
-    try {
-      if (existing) {
+    const prev = follows
+    if (existing) {
+      setFollows((rows) => rows.filter((f) => f.id !== id))
+      onFlash(`Unfollowed ${nameOf(targetProfile)}.`)
+      try {
         await deleteDoc(doc(db, 'follows', id))
-        setFollows((rows) => rows.filter((f) => f.id !== id))
-        onFlash(`Unfollowed ${nameOf(targetProfile)}.`)
-      } else {
-        const status = targetProfile.isPrivate ? 'pending' : 'accepted'
-        await setDoc(doc(db, 'follows', id), { followerId: user.uid, followingId: targetProfile.id, status, createdAt: serverTimestamp() })
-        pushNotification(targetProfile.id, status === 'pending' ? 'follow_request' : 'follow',
-          status === 'pending' ? `${nameOf(profile)} requested to follow you` : `${nameOf(profile)} started following you`, '', 'user', user.uid)
-        onFlash(status === 'pending' ? 'Follow request sent.' : `Following ${nameOf(targetProfile)}.`)
-        await loadData(false)
+      } catch (error) {
+        setFollows(prev)
+        onFlash(friendlyError(error), 'error')
       }
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+      return
+    }
+    const status = targetProfile.isPrivate ? 'pending' : 'accepted'
+    const optimistic = { id, followerId: user.uid, followingId: targetProfile.id, status, createdAt: Timestamp.now() }
+    setFollows((rows) => [...rows.filter((f) => f.id !== id), optimistic])
+    onFlash(status === 'pending' ? 'Follow request sent.' : `Following ${nameOf(targetProfile)}.`)
+    try {
+      await setDoc(doc(db, 'follows', id), { followerId: user.uid, followingId: targetProfile.id, status, createdAt: serverTimestamp() })
+      pushNotification(targetProfile.id, status === 'pending' ? 'follow_request' : 'follow',
+        status === 'pending' ? `${nameOf(profile)} requested to follow you` : `${nameOf(profile)} started following you`, '', 'user', user.uid)
+    } catch (error) {
+      setFollows(prev)
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const approveFollow = async (followRow) => {
+    const prev = follows
+    setFollows((rows) => rows.map((f) => f.id === followRow.id ? { ...f, status: 'accepted' } : f))
+    onFlash('Follow request approved.')
     try {
       await updateDoc(doc(db, 'follows', followRow.id), { status: 'accepted' })
-      onFlash('Follow request approved.')
-      await loadData(false)
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+    } catch (error) {
+      setFollows(prev)
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const rejectFollow = async (followRow) => {
-    try { await deleteDoc(doc(db, 'follows', followRow.id)); await loadData(false) }
-    catch (error) { onFlash(friendlyError(error), 'error') }
+    const prev = follows
+    setFollows((rows) => rows.filter((f) => f.id !== followRow.id))
+    try {
+      await deleteDoc(doc(db, 'follows', followRow.id))
+    } catch (error) {
+      setFollows(prev)
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const blockUser = (person) => {
