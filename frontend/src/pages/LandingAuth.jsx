@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, Check, Eye, EyeOff, Film, LockKeyhole, Mail,
   MessageCircle, ShieldCheck, Sparkles, User, Users,
@@ -7,11 +7,14 @@ import {
   confirmPasswordReset, createUserWithEmailAndPassword, sendPasswordResetEmail,
   signInWithEmailAndPassword, verifyEmailToken,
 } from '../lib/auth'
+import { apiRequest } from '../lib/api'
 import { db, doc, serverTimestamp, setDoc } from '../lib/documentDb'
 import { friendlyError, isStrongPassword, normalizeDisplayName } from '../lib/utils'
 import { Brand } from '../components/UI'
 
 export function LandingPage({ onNavigate }) {
+  // Pre-warm the API server while the user reads or prepares to sign in.
+  useEffect(() => { apiRequest('/api/auth/health').catch(() => {}) }, [])
   const features = [
     { icon: Users, title: 'Real-circle feeds', text: 'Share photos, GIFs, stories, and short reels with visibility controls for Public, Friends, or Private.' },
     { icon: MessageCircle, title: 'Private messaging & calls', text: 'Instant friend-only chat with read receipts, unread badges, view-once photos, and direct WebRTC voice/video calls.' },
@@ -90,6 +93,8 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
   const [token, setToken] = useState(urlToken)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState(null)
+
+  useEffect(() => { apiRequest('/api/auth/health').catch(() => {}) }, [])
 
   const strength = (() => {
     let score = 0

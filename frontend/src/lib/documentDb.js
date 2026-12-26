@@ -154,11 +154,18 @@ export function onSnapshot(reference, next, error) {
 
   const isSignal = reference.path?.includes('/signals')
   const isMessage = reference.path?.includes('/messages')
-  const baseInterval = isSignal ? 1500 : isMessage ? 3000 : 12000
+
+  const getInterval = () => {
+    const inCall = Boolean(window.__socialPulseCallActive)
+    if (isSignal) return inCall ? 750 : 4000
+    if (isMessage) return inCall ? 6000 : 3000
+    return inCall ? 30000 : 12000
+  }
 
   const scheduleNext = () => {
     if (!active) return
-    const delay = failures > 0 ? Math.min(baseInterval * Math.pow(2, failures), 60000) : baseInterval
+    const base = getInterval()
+    const delay = failures > 0 ? Math.min(base * Math.pow(2, failures), 60000) : base
     timer = window.setTimeout(poll, delay)
   }
 

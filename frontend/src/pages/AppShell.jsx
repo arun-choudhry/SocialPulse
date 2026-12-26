@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, Ban, Bell, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
+  ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
-  MessageCircle, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Search,
-  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Trash2,
+  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
+  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, X,
 } from 'lucide-react'
 import {
@@ -199,23 +199,15 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const loadData = useCallback(async (showLoading = true) => {
     if (showLoading) { setLoadingData(true); setLoadError('') }
     try {
-      const [
-        myProfile, postSnapshot, ownPostSnapshot, sentSnapshot, receivedSnapshot,
-        followSnap, blockSnap, conversationSnapshot, savedSnapshot, peopleSnapshot,
-        storySnapshot, reelSnapshot,
-      ] = await Promise.all([
+      // Phase 1 — critical path queries so the Feed renders immediately after login.
+      const [myProfile, postSnapshot, peopleSnapshot, storySnapshot, sentSnapshot, receivedSnapshot, conversationSnapshot] = await Promise.all([
         ensureProfile(),
         getDocs(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(FEED_PAGE_SIZE))),
-        getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), orderBy('createdAt', 'desc'), limit(100))),
-        getDocs(query(collection(db, 'friendRequests'), where('requesterId', '==', user.uid), limit(200))),
-        getDocs(query(collection(db, 'friendRequests'), where('addresseeId', '==', user.uid), limit(200))),
-        getDocs(query(collection(db, 'follows'), limit(300))).catch(() => ({ docs: [] })),
-        getDocs(query(collection(db, 'blocks'), limit(200))).catch(() => ({ docs: [] })),
-        getDocs(query(collection(db, 'conversations'), where('userIds', 'array-contains', user.uid), limit(100))),
-        getDocs(query(collection(db, 'profiles', user.uid, 'savedPosts'), orderBy('savedAt', 'desc'), limit(200))),
         getDocs(query(collection(db, 'profiles'), orderBy('createdAt', 'desc'), limit(60))),
         getDocs(query(collection(db, 'stories'), where('expiresAt', '>', Timestamp.now()), orderBy('expiresAt', 'asc'), limit(100))).catch(() => ({ docs: [] })),
-        getDocs(query(collection(db, 'posts'), where('mediaType', '==', 'video'), limit(50))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'friendRequests'), where('requesterId', '==', user.uid), limit(200))),
+        getDocs(query(collection(db, 'friendRequests'), where('addresseeId', '==', user.uid), limit(200))),
+        getDocs(query(collection(db, 'conversations'), where('userIds', 'array-contains', user.uid), limit(100))),
       ])
 
       const allRequests = [...sentSnapshot.docs, ...receivedSnapshot.docs].map((s) => ({ id: s.id, ...s.data() }))
@@ -223,21 +215,18 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       profileRows.set(myProfile.id, myProfile)
 
       const postsRaw = postSnapshot.docs.map((s) => ({ id: s.id, ...s.data() }))
-      const ownPostsRaw = ownPostSnapshot.docs.map((s) => ({ id: s.id, ...s.data(), author: myProfile }))
       const conversationsRaw = conversationSnapshot.docs.map((s) => ({ id: s.id, ...s.data() }))
 
       const linkedIds = [...new Set([
         ...allRequests.flatMap((r) => [r.requesterId, r.addresseeId]),
         ...conversationsRaw.flatMap((r) => r.userIds || []),
       ])].filter((id) => id !== user.uid && !profileRows.has(id))
-      const linkedProfiles = await Promise.all(linkedIds.map((id) => getDoc(doc(db, 'profiles', id)).then(asProfile).catch(() => null)))
-      linkedProfiles.filter(Boolean).forEach((item) => profileRows.set(item.id, item))
+      if (linkedIds.length) {
+        const linkedProfiles = await Promise.all(linkedIds.slice(0, 20).map((id) => getDoc(doc(db, 'profiles', id)).then(asProfile).catch(() => null)))
+        linkedProfiles.filter(Boolean).forEach((item) => profileRows.set(item.id, item))
+      }
 
-      const [shapedPosts, shapedReels] = await Promise.all([
-        hydratePosts(postsRaw, profileRows, myProfile),
-        hydratePosts(reelSnapshot.docs.map((s) => ({ id: s.id, ...s.data() })), profileRows, myProfile),
-      ])
-
+      const shapedPosts = await hydratePosts(postsRaw, profileRows, myProfile)
       const requestsById = new Map(allRequests.map((item) => [item.id, item]))
       const mappedConversations = conversationsRaw
         .map((c) => ({ ...c, person: profileRows.get((c.userIds || []).find((id) => id !== user.uid)) }))
@@ -245,8 +234,6 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
 
       setProfile(myProfile)
       setProfiles([...profileRows.values()])
-      setMyPosts(ownPostsRaw)
-      setReels(shapedReels.sort((a, b) => (timestampDate(b.createdAt)?.getTime() || 0) - (timestampDate(a.createdAt)?.getTime() || 0)))
       setStories(storySnapshot.docs.map((s) => ({ id: s.id, ...s.data(), author: profileRows.get(s.data().userId) || null })))
 
       if (showLoading) {
@@ -265,35 +252,57 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
         })
       }
       setFriendRequests([...requestsById.values()])
-      setFollows(followSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
-      setBlocks(blockSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
       setConversations(mappedConversations)
-      setSavedIds(savedSnapshot.docs.map((s) => s.id))
-      // Hydrate per-conversation unread message counts for inactive chats.
+      // Unblock UI right after Phase 1 so login feels instant.
+      if (showLoading) setLoadingData(false)
+
+      // Phase 2 — hydrate secondary views & notifications in the background (non-blocking).
+      Promise.all([
+        getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), orderBy('createdAt', 'desc'), limit(100))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'follows'), limit(300))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'blocks'), limit(200))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'profiles', user.uid, 'savedPosts'), orderBy('savedAt', 'desc'), limit(200))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'posts'), where('mediaType', '==', 'video'), limit(50))).catch(() => ({ docs: [] })),
+        loadNotifications(),
+      ]).then(async ([ownPostSnapshot, followSnap, blockSnap, savedSnapshot, reelSnapshot]) => {
+        setMyPosts(ownPostSnapshot.docs.map((s) => ({ id: s.id, ...s.data(), author: myProfile })))
+        setFollows(followSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
+        setBlocks(blockSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
+        setSavedIds(savedSnapshot.docs.map((s) => s.id))
+        const reelDocs = reelSnapshot.docs.map((s) => ({ id: s.id, ...s.data() }))
+        if (reelDocs.length) {
+          const shapedReels = await hydratePosts(reelDocs, profileRows, myProfile)
+          setReels(shapedReels.sort((a, b) => (timestampDate(b.createdAt)?.getTime() || 0) - (timestampDate(a.createdAt)?.getTime() || 0)))
+        } else {
+          setReels([])
+        }
+      }).catch(() => {})
+
+      // Defer unread badge checks slightly and cap to top 8 recent chats to avoid request storms.
       if (mappedConversations.length) {
-        Promise.all(
-          mappedConversations.slice(0, 20).map(async (conv) => {
-            try {
-              const snap = await getDocs(query(collection(db, 'conversations', conv.id, 'messages'), orderBy('createdAt', 'desc'), limit(25)))
-              const unread = snap.docs.filter((d) => {
-                const data = d.data()
-                return data.senderId !== user.uid && !data.deletedForEveryone && !(Array.isArray(data.readBy) && data.readBy.includes(user.uid))
-              }).length
-              return [conv.id, unread]
-            } catch {
-              return [conv.id, 0]
-            }
-          }),
-        ).then((entries) => {
-          setUnreadByConv((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
-        })
+        window.setTimeout(() => {
+          Promise.all(
+            mappedConversations.slice(0, 8).map(async (conv) => {
+              try {
+                const snap = await getDocs(query(collection(db, 'conversations', conv.id, 'messages'), orderBy('createdAt', 'desc'), limit(20)))
+                const unread = snap.docs.filter((d) => {
+                  const data = d.data()
+                  return data.senderId !== user.uid && !data.deletedForEveryone && !(Array.isArray(data.readBy) && data.readBy.includes(user.uid))
+                }).length
+                return [conv.id, unread]
+              } catch {
+                return [conv.id, 0]
+              }
+            }),
+          ).then((entries) => {
+            setUnreadByConv((prev) => ({ ...prev, ...Object.fromEntries(entries) }))
+          })
+        }, 400)
       }
-      await loadNotifications()
     } catch (error) {
       const msg = friendlyError(error)
       if (showLoading) setLoadError(msg)
       else onFlash(msg, 'error')
-    } finally {
       if (showLoading) setLoadingData(false)
     }
   }, [user.uid, ensureProfile, hydratePosts, loadNotifications, onFlash])
@@ -318,7 +327,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   // Periodic background refresh for notifications & unread message counts (visibility-aware)
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (!document.hidden) loadNotifications()
+      if (!document.hidden && !window.__socialPulseCallActive) loadNotifications()
     }, 15000)
     return () => window.clearInterval(timer)
   }, [loadNotifications])
@@ -468,23 +477,72 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     return unsub
   }, [activeConversation?.id, page, markMessagesRead])
 
-  // WebRTC Calls
+  // WebRTC Calls — bundled ICE gathering, fallback STUNs, optional TURN, smooth constraints
+  const buildRtcConfig = () => {
+    const iceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:global.stun.twilio.com:3478' },
+    ]
+    const turnUrl = import.meta.env.VITE_TURN_URL
+    if (turnUrl) {
+      iceServers.push({
+        urls: turnUrl,
+        ...(import.meta.env.VITE_TURN_USERNAME ? { username: import.meta.env.VITE_TURN_USERNAME } : {}),
+        ...(import.meta.env.VITE_TURN_CREDENTIAL ? { credential: import.meta.env.VITE_TURN_CREDENTIAL } : {}),
+      })
+    }
+    return { iceServers, iceCandidatePoolSize: 4 }
+  }
+
+  const getCallMediaConstraints = (mode) => ({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    video: mode === 'video'
+      ? { width: { ideal: 640, max: 1280 }, height: { ideal: 480, max: 720 }, frameRate: { ideal: 24, max: 30 } }
+      : false,
+  })
+
+  const waitForIceGathering = (pc, maxMs = 900) => new Promise((resolve) => {
+    if (pc.iceGatheringState === 'complete') { resolve(); return }
+    let settled = false
+    const done = () => {
+      if (settled) return
+      settled = true
+      pc.removeEventListener('icegatheringstatechange', onState)
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const onState = () => { if (pc.iceGatheringState === 'complete') done() }
+    const timer = window.setTimeout(done, maxMs)
+    pc.addEventListener('icegatheringstatechange', onState)
+  })
+
   const sendSignal = useCallback(async (conversationId, payload) => {
     await addDoc(collection(db, 'conversations', conversationId, 'signals'), { ...payload, createdAt: serverTimestamp() })
   }, [])
   const makePeer = useCallback((conversationId, otherUserId, callId, mode) => {
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] })
+    const pc = new RTCPeerConnection(buildRtcConfig())
     const remoteStream = new MediaStream()
+    let trickleSent = 0
     remoteStreamRef.current = remoteStream
     pc.ontrack = (event) => {
       event.streams[0]?.getTracks().forEach((track) => remoteStream.addTrack(track))
       setCall((c) => c ? { ...c, remoteStream, ...(remoteStream.getTracks().length ? { answeredAt: c.answeredAt || Date.now() } : {}) } : c)
     }
-    pc.onicecandidate = (event) => { if (event.candidate) sendSignal(conversationId, { type: 'ice', callId, from: user.uid, to: otherUserId, candidate: event.candidate.toJSON() }).catch(() => {}) }
+    pc.onicecandidate = (event) => {
+      // Primary candidates are embedded inside the offer/answer SDP; only trickle a few late ones.
+      if (event.candidate && pc.localDescription && trickleSent < 6) {
+        trickleSent += 1
+        sendSignal(conversationId, { type: 'ice', callId, from: user.uid, to: otherUserId, candidate: event.candidate.toJSON() }).catch(() => {})
+      }
+    }
     pc.oniceconnectionstatechange = () => {
       const ice = pc.iceConnectionState
       if (ice === 'connected' || ice === 'completed') {
         setCall((c) => c ? { ...c, connectionState: 'connected', answeredAt: c.answeredAt || Date.now() } : c)
+      } else if (ice === 'disconnected') {
+        pc.restartIce?.()
       } else if (ice === 'failed') {
         setCall((c) => c ? { ...c, connectionState: 'failed' } : c)
       }
@@ -499,6 +557,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     return pc
   }, [sendSignal, user.uid])
 
+  useEffect(() => {
+    window.__socialPulseCallActive = Boolean(call)
+    return () => { window.__socialPulseCallActive = false }
+  }, [call])
+
   const finishCall = useCallback((sendEnd = true) => {
     const current = callRef.current
     if (sendEnd && current?.conversationId && current?.otherUserId && current?.callId) {
@@ -509,12 +572,14 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
         sendSignal(conversationId, { type: 'end', callId: current.callId, from: user.uid, to: uid }).catch(() => {})
       })
     }
+    if (current?.callId) pendingIceRef.current.delete(current.callId)
     peerRef.current?.close(); peerRef.current = null
     extraPeersRef.current.forEach(({ pc }) => pc.close())
     extraPeersRef.current.clear()
     screenStreamRef.current?.getTracks().forEach((t) => t.stop()); screenStreamRef.current = null
     localStreamRef.current?.getTracks().forEach((t) => t.stop()); localStreamRef.current = null
     remoteStreamRef.current?.getTracks().forEach((t) => t.stop()); remoteStreamRef.current = null
+    window.__socialPulseCallActive = false
     callRef.current = null; setCall(null)
   }, [sendSignal, user.uid])
 
@@ -916,14 +981,16 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       const conv = await ensureConversation(person)
       if (!conv) return
       if (callRef.current) finishCall()
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: mode === 'video' })
+      const stream = await navigator.mediaDevices.getUserMedia(getCallMediaConstraints(mode))
       const callId = crypto.randomUUID()
       localStreamRef.current = stream
+      window.__socialPulseCallActive = true
       setCall({ callId, mode, conversationId: conv.id, otherUserId: person.id, person, localStream: stream, connectionState: 'calling', outgoing: true })
       const pc = makePeer(conv.id, person.id, callId, mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
+      await waitForIceGathering(pc, 900)
       await sendSignal(conv.id, { type: 'offer', callId, mode, from: user.uid, to: person.id, description: pc.localDescription.toJSON() })
       setActiveConversation(conv); onNavigate('/messages')
     } catch (error) { finishCall(false); onFlash(friendlyError(error), 'error') }
@@ -933,16 +1000,20 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     const incoming = callRef.current
     if (!incoming?.incoming) return
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: incoming.mode === 'video' })
+      const stream = await navigator.mediaDevices.getUserMedia(getCallMediaConstraints(incoming.mode))
       localStreamRef.current = stream
+      window.__socialPulseCallActive = true
       setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting', answeredAt: c.answeredAt || Date.now() }))
       const pc = makePeer(incoming.conversationId, incoming.otherUserId, incoming.callId, incoming.mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       await pc.setRemoteDescription(incoming.offer)
-      for (const cand of [...(incoming.pendingIce || []), ...(pendingIceRef.current.get(incoming.callId) || [])]) await pc.addIceCandidate(cand)
+      for (const cand of [...(incoming.pendingIce || []), ...(pendingIceRef.current.get(incoming.callId) || [])]) {
+        await pc.addIceCandidate(cand).catch(() => {})
+      }
       pendingIceRef.current.delete(incoming.callId)
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
+      await waitForIceGathering(pc, 900)
       await sendSignal(incoming.conversationId, { type: 'answer', callId: incoming.callId, from: user.uid, to: incoming.otherUserId, description: pc.localDescription.toJSON() })
     } catch (error) { finishCall(); onFlash(friendlyError(error), 'error') }
   }
@@ -1546,10 +1617,14 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   onViewOnce={openViewOncePhoto}
                   onPreviewImage={setImagePreviewUrl}
                   onCall={startCall}
+                  onNavigate={onNavigate}
+                  onBlock={blockUser}
+                  onReport={setReportTarget}
+                  onFlash={onFlash}
                 />
               )}
 
-              {page === 'Calls' && <CallsView friends={friends} onCall={startCall} />}
+              {page === 'Calls' && <CallsView friends={friends} onCall={startCall} onNavigate={onNavigate} />}
 
               {page === 'Saved' && (
                 <div className="stack-page">
@@ -2277,8 +2352,8 @@ function FriendsView({
           <div className="people-grid">
             {friends.map((person) => (
               <article className="card person-card" key={person.id}>
-                <Avatar profile={person} size="large" />
-                <strong>{nameOf(person)}</strong>
+                <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}><Avatar profile={person} size="large" /></button>
+                <button type="button" className="person-name-btn" onClick={() => onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
                 <small>@{person.username}</small>
                 <div className="person-actions">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(person)}><MessageCircle size={14} /> Message</button>
@@ -2296,8 +2371,11 @@ function FriendsView({
             const person = profiles.find((p) => p.id === req.requesterId)
             return (
               <div className="card list-row" key={req.id}>
-                <Avatar profile={person} />
-                <div className="row-copy"><strong>{nameOf(person)}</strong><small>Friend request · {dateLabel(req.createdAt)}</small></div>
+                <button type="button" className="avatar-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}><Avatar profile={person} /></button>
+                <div className="row-copy">
+                  <button type="button" className="row-name-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
+                  <small>Friend request · {dateLabel(req.createdAt)}</small>
+                </div>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => onAccept(req)}>Accept</button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => onDecline(req)}>Decline</button>
               </div>
@@ -2307,8 +2385,11 @@ function FriendsView({
             const person = profiles.find((p) => p.id === req.followerId)
             return (
               <div className="card list-row" key={req.id}>
-                <Avatar profile={person} />
-                <div className="row-copy"><strong>{nameOf(person)}</strong><small>Follow request · {dateLabel(req.createdAt)}</small></div>
+                <button type="button" className="avatar-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}><Avatar profile={person} /></button>
+                <div className="row-copy">
+                  <button type="button" className="row-name-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
+                  <small>Follow request · {dateLabel(req.createdAt)}</small>
+                </div>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => onApproveFollow(req)}>Approve</button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRejectFollow(req)}>Decline</button>
               </div>
@@ -2363,16 +2444,74 @@ function SearchView({ search, setSearch, profiles, posts, onNavigate, onRequest,
   )
 }
 
+const CHAT_THEMES = [
+  { id: 'violet', label: 'Violet', color: '#6d4aff', gradient: 'linear-gradient(135deg, #6d4aff, #a855f7)' },
+  { id: 'ocean', label: 'Ocean', color: '#0284c7', gradient: 'linear-gradient(135deg, #0284c7, #22d3ee)' },
+  { id: 'rose', label: 'Sunset', color: '#e11d48', gradient: 'linear-gradient(135deg, #e11d48, #fb923c)' },
+  { id: 'emerald', label: 'Emerald', color: '#059669', gradient: 'linear-gradient(135deg, #059669, #34d399)' },
+  { id: 'slate', label: 'Classic', color: '#334155', gradient: 'linear-gradient(135deg, #334155, #64748b)' },
+]
+
+function readChatPrefs(convId) {
+  if (!convId) return {}
+  try { return JSON.parse(window.localStorage.getItem(`socialpulse.chatPrefs.${convId}`) || '{}') } catch { return {} }
+}
+
+function saveChatPrefs(convId, next) {
+  if (!convId) return
+  try { window.localStorage.setItem(`socialpulse.chatPrefs.${convId}`, JSON.stringify(next)) } catch { /* ignore */ }
+}
+
 function MessagesView({
   conversations, unreadByConv = {}, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder,
   userId, profileMap, onSend, onDeleteForEveryone, onViewOnce, onPreviewImage, onCall,
+  onNavigate, onBlock, onReport, onFlash,
 }) {
   const [filter, setFilter] = useState('')
   const [attachment, setAttachment] = useState(null)
   const [viewOnce, setViewOnce] = useState(false)
   const [sending, setSending] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  const [chatSearchOpen, setChatSearchOpen] = useState(false)
+  const [chatSearch, setChatSearch] = useState('')
+  const [activeSection, setActiveSection] = useState(null) // 'theme' | 'nickname' | 'privacy' | 'options' | null
+  const [mediaTab, setMediaTab] = useState('shared') // 'shared' | 'media'
+  const [prefs, setPrefs] = useState({})
+  const [nicknameDraft, setNicknameDraft] = useState('')
   const attachUrl = useObjectUrl(attachment)
   const visibleConversations = conversations.filter((c) => nameOf(c.person).toLowerCase().includes(filter.toLowerCase()))
+
+  useEffect(() => {
+    setDetailsOpen(false)
+    setChatSearchOpen(false)
+    setChatSearch('')
+    setActiveSection(null)
+    const loaded = readChatPrefs(active?.id)
+    setPrefs(loaded)
+    setNicknameDraft(loaded.nickname || '')
+  }, [active?.id])
+
+  const updatePrefs = (patch) => {
+    const next = { ...prefs, ...patch }
+    setPrefs(next)
+    saveChatPrefs(active?.id, next)
+  }
+
+  const currentTheme = CHAT_THEMES.find((t) => t.id === prefs.theme) || CHAT_THEMES[0]
+  const displayFriendName = prefs.nickname?.trim() || nameOf(active?.person)
+  const disappearingLabel = prefs.disappearing === '24h' ? '24 hours' : prefs.disappearing === '7d' ? '7 days' : 'Off'
+  const filteredMessages = chatSearch.trim()
+    ? messages.filter((m) => (m.body || '').toLowerCase().includes(chatSearch.trim().toLowerCase()))
+    : messages
+  const sharedMedia = messages.filter((m) => m.mediaUrl && !m.viewOnce && !m.deletedForEveryone)
+  const sharedLinks = messages.filter((m) => !m.deletedForEveryone && /https?:\/\/\S+/i.test(m.body || ''))
+
+  const cycleDisappearing = () => {
+    const order = ['off', '24h', '7d']
+    const next = order[(order.indexOf(prefs.disappearing || 'off') + 1) % order.length]
+    updatePrefs({ disappearing: next })
+    onFlash?.(`Disappearing messages set to ${next === '24h' ? '24 hours' : next === '7d' ? '7 days' : 'Off'}.`)
+  }
 
   const submit = async (e) => {
     e.preventDefault(); setSending(true)
@@ -2384,15 +2523,19 @@ function MessagesView({
   return (
     <div className="stack-page">
       <div className="page-heading"><div><span className="eyebrow">PRIVATE CHAT</span><h1>Messages</h1><p>Real-time conversations with read receipts.</p></div></div>
-      <div className={`messages-layout card${active ? ' has-active-chat' : ''}`}>
+      <div className={`messages-layout card${active ? ' has-active-chat' : ''}`} style={{ '--chat-accent': currentTheme.color, '--chat-gradient': currentTheme.gradient }}>
         <div className="conversation-list">
           <div className="conv-search"><Search size={14} /><input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter chats…" /></div>
           {visibleConversations.map((conv) => {
             const unread = unreadByConv[conv.id] || 0
+            const cPrefs = readChatPrefs(conv.id)
             return (
               <button type="button" key={conv.id} className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
                 <Avatar profile={conv.person} size="small" />
-                <div className="conv-copy"><strong>{nameOf(conv.person)}</strong><small>@{conv.person?.username}</small></div>
+                <div className="conv-copy">
+                  <strong>{cPrefs.nickname?.trim() || nameOf(conv.person)}</strong>
+                  <small>{cPrefs.muted ? 'Muted · ' : ''}@{conv.person?.username}</small>
+                </div>
                 {unread > 0 && <b className="nav-badge">{unread > 99 ? '99+' : unread}</b>}
               </button>
             )
@@ -2401,27 +2544,206 @@ function MessagesView({
         </div>
 
         <section className="chat-panel">
-          {active ? (
+          {active && detailsOpen ? (
+            <div className="chat-details-page">
+              <div className="chat-details-top">
+                <button type="button" className="icon-btn chat-details-back" aria-label="Back to chat" onClick={() => setDetailsOpen(false)}>
+                  <ArrowLeft size={20} />
+                </button>
+              </div>
+              <div className="chat-details-scroll">
+                <div className="chat-details-hero">
+                  <button type="button" className="avatar-link" onClick={() => onNavigate?.(`/profile/${active.person?.id}`)}>
+                    <Avatar profile={active.person} size="profile" />
+                  </button>
+                  <h2>{displayFriendName}</h2>
+                  <small>@{active.person?.username}{prefs.nickname?.trim() ? ` · ${nameOf(active.person)}` : ''}</small>
+                </div>
+
+                <div className="chat-details-actions">
+                  <button type="button" onClick={() => onNavigate?.(`/profile/${active.person?.id}`)}>
+                    <span className="cd-action-icon"><UserRound size={20} /></span>
+                    <small>Profile</small>
+                  </button>
+                  <button type="button" onClick={() => { setDetailsOpen(false); setChatSearchOpen(true) }}>
+                    <span className="cd-action-icon"><Search size={20} /></span>
+                    <small>Search</small>
+                  </button>
+                  <button type="button" className={prefs.muted ? 'is-active' : ''} onClick={() => {
+                    const nextMuted = !prefs.muted
+                    updatePrefs({ muted: nextMuted })
+                    onFlash?.(nextMuted ? 'Chat notifications muted.' : 'Chat notifications unmuted.')
+                  }}>
+                    <span className="cd-action-icon">{prefs.muted ? <BellOff size={20} /> : <Bell size={20} />}</span>
+                    <small>{prefs.muted ? 'Muted' : 'Mute'}</small>
+                  </button>
+                  <button type="button" onClick={() => setActiveSection((s) => s === 'options' ? null : 'options')}>
+                    <span className="cd-action-icon"><MoreHorizontal size={20} /></span>
+                    <small>Options</small>
+                  </button>
+                </div>
+
+                {activeSection === 'options' && (
+                  <div className="cd-inline-panel">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onCall(active.person, 'voice')}><Phone size={14} /> Voice call</button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onCall(active.person, 'video')}><Video size={14} /> Video call</button>
+                    <button type="button" className="btn btn-danger btn-sm" onClick={() => onBlock?.(active.person)}><Ban size={14} /> Block</button>
+                  </div>
+                )}
+
+                <div className="cd-menu-list">
+                  <button type="button" className="cd-menu-row" onClick={() => setActiveSection((s) => s === 'theme' ? null : 'theme')}>
+                    <span className="cd-theme-dot" style={{ background: currentTheme.gradient }} />
+                    <span className="cd-menu-copy">
+                      <strong>Customise</strong>
+                      <small>Theme: {currentTheme.label}</small>
+                    </span>
+                    <ChevronRight size={17} />
+                  </button>
+                  {activeSection === 'theme' && (
+                    <div className="cd-inline-panel cd-theme-swatches">
+                      {CHAT_THEMES.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          className={`cd-swatch${currentTheme.id === t.id ? ' is-selected' : ''}`}
+                          style={{ background: t.gradient }}
+                          title={t.label}
+                          aria-label={t.label}
+                          onClick={() => updatePrefs({ theme: t.id })}
+                        >
+                          {currentTheme.id === t.id && <Check size={14} />}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button type="button" className="cd-menu-row" onClick={() => setActiveSection((s) => s === 'nickname' ? null : 'nickname')}>
+                    <span className="cd-menu-icon"><UserCheck size={19} /></span>
+                    <span className="cd-menu-copy">
+                      <strong>Nicknames</strong>
+                      {prefs.nickname?.trim() && <small>{prefs.nickname.trim()}</small>}
+                    </span>
+                    <ChevronRight size={17} />
+                  </button>
+                  {activeSection === 'nickname' && (
+                    <form className="cd-inline-panel cd-nickname-form" onSubmit={(e) => {
+                      e.preventDefault()
+                      updatePrefs({ nickname: nicknameDraft.trim() })
+                      setActiveSection(null)
+                      onFlash?.(nicknameDraft.trim() ? 'Nickname updated.' : 'Nickname cleared.')
+                    }}>
+                      <input value={nicknameDraft} onChange={(e) => setNicknameDraft(e.target.value)} placeholder={`Nickname for ${nameOf(active.person)}`} maxLength={40} />
+                      <button type="submit" className="btn btn-primary btn-sm">Save</button>
+                    </form>
+                  )}
+
+                  <button type="button" className="cd-menu-row" onClick={cycleDisappearing}>
+                    <span className="cd-menu-icon"><Timer size={19} /></span>
+                    <span className="cd-menu-copy">
+                      <strong>Disappearing messages</strong>
+                      <small>{disappearingLabel}</small>
+                    </span>
+                    <ChevronRight size={17} />
+                  </button>
+
+                  <button type="button" className="cd-menu-row" onClick={() => setActiveSection((s) => s === 'privacy' ? null : 'privacy')}>
+                    <span className="cd-menu-icon"><Lock size={19} /></span>
+                    <span className="cd-menu-copy"><strong>Privacy and safety</strong></span>
+                    <ChevronRight size={17} />
+                  </button>
+                  {activeSection === 'privacy' && (
+                    <div className="cd-inline-panel">
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onReport?.({ type: 'user', id: active.person?.id, ownerId: active.person?.id, label: nameOf(active.person) })}><Flag size={14} /> Report user</button>
+                      <button type="button" className="btn btn-danger btn-sm" onClick={() => onBlock?.(active.person)}><Ban size={14} /> Block {nameOf(active.person).split(' ')[0]}</button>
+                    </div>
+                  )}
+
+                  <button type="button" className="cd-menu-row" onClick={() => { setDetailsOpen(false); onCall(active.person, 'video') }}>
+                    <span className="cd-menu-icon"><Users size={19} /></span>
+                    <span className="cd-menu-copy"><strong>Create a group call</strong></span>
+                    <ChevronRight size={17} />
+                  </button>
+
+                  <button type="button" className="cd-menu-row" onClick={() => onReport?.({ type: 'conversation', id: active.id, ownerId: active.person?.id, label: `Chat with ${nameOf(active.person)}` })}>
+                    <span className="cd-menu-icon"><MessageSquareWarning size={19} /></span>
+                    <span className="cd-menu-copy"><strong>Something isn&apos;t working</strong></span>
+                    <ChevronRight size={17} />
+                  </button>
+                </div>
+
+                <div className="cd-media-tabs">
+                  <button type="button" className={mediaTab === 'shared' ? 'active' : ''} aria-label="Shared links" onClick={() => setMediaTab('shared')}>
+                    <Repeat2 size={19} />
+                  </button>
+                  <button type="button" className={mediaTab === 'media' ? 'active' : ''} aria-label="Shared media" onClick={() => setMediaTab('media')}>
+                    <Image size={19} />
+                  </button>
+                </div>
+
+                {mediaTab === 'media' ? (
+                  sharedMedia.length ? (
+                    <div className="cd-media-grid">
+                      {sharedMedia.map((m) => (
+                        <button key={m.id} type="button" className="cd-media-tile" onClick={() => onPreviewImage(m.mediaUrl)}>
+                          <img src={m.mediaUrl} alt="Shared media" loading="lazy" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : <p className="muted-note center cd-media-empty">No photos shared in this chat yet.</p>
+                ) : (
+                  sharedLinks.length ? (
+                    <div className="cd-links-list">
+                      {sharedLinks.map((m) => (
+                        <div key={m.id} className="cd-link-row">
+                          <small>{timestampDate(m.createdAt)?.toLocaleDateString() || ''}</small>
+                          <p>{m.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <p className="muted-note center cd-media-empty">Shared posts and links appear here.</p>
+                )}
+              </div>
+            </div>
+          ) : active ? (
             <>
               <header className="chat-header">
                 <button type="button" className="icon-btn chat-back-btn" aria-label="Back to conversations" onClick={() => setActive(null)}>
                   <ArrowLeft size={20} />
                 </button>
-                <Avatar profile={active.person} size="small" />
-                <div><strong>{nameOf(active.person)}</strong><small>@{active.person?.username}</small></div>
+                <button type="button" className="chat-header-person" onClick={() => setDetailsOpen(true)} title="View chat details">
+                  <Avatar profile={active.person} size="small" />
+                  <div>
+                    <strong>{displayFriendName}</strong>
+                    <small>{prefs.muted ? 'Muted · ' : ''}@{active.person?.username}</small>
+                  </div>
+                </button>
                 <div className="chat-controls">
                   <button type="button" className="icon-btn" title="Voice call" onClick={() => onCall(active.person, 'voice')}><Phone size={18} /></button>
                   <button type="button" className="icon-btn" title="Video call" onClick={() => onCall(active.person, 'video')}><Video size={18} /></button>
+                  <button type="button" className="icon-btn" title="Chat details" aria-label="Chat details" onClick={() => setDetailsOpen(true)}><Info size={18} /></button>
                 </div>
               </header>
+              {chatSearchOpen && (
+                <div className="chat-inline-search">
+                  <Search size={14} />
+                  <input
+                    value={chatSearch}
+                    onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder="Search in conversation…"
+                    autoFocus
+                  />
+                  <button type="button" className="icon-btn tiny" aria-label="Close search" onClick={() => { setChatSearchOpen(false); setChatSearch('') }}><X size={14} /></button>
+                </div>
+              )}
               <div className="chat-history">
-                {messagesHasMore && <button type="button" className="btn btn-secondary btn-sm" onClick={onLoadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading…' : 'Load older messages'}</button>}
-                {messages.map((m) => {
+                {messagesHasMore && !chatSearch && <button type="button" className="btn btn-secondary btn-sm" onClick={onLoadOlder} disabled={loadingOlder}>{loadingOlder ? 'Loading…' : 'Load older messages'}</button>}
+                {filteredMessages.map((m) => {
                   const mine = m.senderId === userId
                   const seen = mine && Array.isArray(m.readBy) && m.readBy.some((id) => id !== userId)
                   return (
                     <div key={m.id} className={`msg-row ${mine ? 'mine' : 'theirs'}`}>
-                      {!mine && <Avatar profile={profileMap.get(m.senderId)} size="tiny" />}
+                      {!mine && <button type="button" className="avatar-link" onClick={() => onNavigate?.(`/profile/${m.senderId}`)}><Avatar profile={profileMap.get(m.senderId)} size="tiny" /></button>}
                       <div className="msg-bubble">
                         {m.deletedForEveryone ? <p className="msg-deleted">Message deleted.</p> : (
                           <>
@@ -2440,7 +2762,7 @@ function MessagesView({
                     </div>
                   )
                 })}
-                {!messages.length && <p className="muted-note center">Say hello to {nameOf(active.person)}!</p>}
+                {!filteredMessages.length && <p className="muted-note center">{chatSearch ? 'No matching messages.' : `Say hello to ${displayFriendName}!`}</p>}
               </div>
               <form className="chat-compose" onSubmit={submit}>
                 {attachment && (
@@ -2452,7 +2774,7 @@ function MessagesView({
                 )}
                 <div className="compose-row">
                   <label className="icon-btn" title="Attach image"><Image size={18} /><input type="file" hidden accept="image/*" onChange={(e) => setAttachment(e.target.files?.[0] || null)} /></label>
-                  <input name="message" placeholder={`Message ${nameOf(active.person)}…`} maxLength={5000} autoComplete="off" />
+                  <input name="message" placeholder={`Message ${displayFriendName}…`} maxLength={5000} autoComplete="off" />
                   <button type="submit" className="btn btn-primary btn-sm" disabled={sending}>{sending ? '…' : <Send size={15} />}</button>
                 </div>
               </form>
@@ -2466,7 +2788,7 @@ function MessagesView({
   )
 }
 
-function CallsView({ friends, onCall }) {
+function CallsView({ friends, onCall, onNavigate }) {
   return (
     <div className="stack-page">
       <div className="page-heading"><div><span className="eyebrow">WEBRTC VOICE &amp; VIDEO</span><h1>Calls</h1><p>Direct browser-to-browser calls with your accepted friends.</p></div></div>
@@ -2480,8 +2802,11 @@ function CallsView({ friends, onCall }) {
       <div className="card" style={{ padding: 12 }}>
         {friends.map((p) => (
           <div className="list-row" key={p.id}>
-            <Avatar profile={p} />
-            <div className="row-copy"><strong>{nameOf(p)}</strong><small>@{p.username}</small></div>
+            <button type="button" className="avatar-link" onClick={() => onNavigate?.(`/profile/${p.id}`)}><Avatar profile={p} /></button>
+            <div className="row-copy">
+              <button type="button" className="row-name-link" onClick={() => onNavigate?.(`/profile/${p.id}`)}>{nameOf(p)}</button>
+              <small>@{p.username}</small>
+            </div>
             <button type="button" className="icon-btn" onClick={() => onCall(p, 'voice')}><Phone size={17} /></button>
             <button type="button" className="icon-btn" onClick={() => onCall(p, 'video')}><Video size={17} /></button>
           </div>
