@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
-  CircleHelp, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
+  CircleHelp, Copy, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
   MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, X,
@@ -2642,7 +2642,8 @@ function MessagesView({
   const [mediaTab, setMediaTab] = useState('shared') // 'shared' | 'media'
   const [prefs, setPrefs] = useState({})
   const [nicknameDraft, setNicknameDraft] = useState('')
-  const [msgMenuId, setMsgMenuId] = useState(null)
+  const [ctxMenu, setCtxMenu] = useState(null) // { kind: 'msg'|'conv', x, y, target, isCall? }
+  const longPressRef = useRef(null)
   const attachUrl = useObjectUrl(attachment)
   const visibleConversations = conversations.filter((c) => nameOf(c.person).toLowerCase().includes(filter.toLowerCase()))
 
@@ -2651,11 +2652,35 @@ function MessagesView({
     setChatSearchOpen(false)
     setChatSearch('')
     setActiveSection(null)
-    setMsgMenuId(null)
+    setCtxMenu(null)
     const loaded = readChatPrefs(active?.id)
     setPrefs(loaded)
     setNicknameDraft(loaded.nickname || '')
   }, [active?.id])
+
+  useEffect(() => {
+    if (!ctxMenu) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setCtxMenu(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [ctxMenu])
+
+  const openCtxMenu = (kind, x, y, target, extra = {}) => {
+    const clampedX = Math.max(8, Math.min(x, window.innerWidth - 204))
+    const clampedY = Math.max(8, Math.min(y, window.innerHeight - 210))
+    setCtxMenu({ kind, x: clampedX, y: clampedY, target, ...extra })
+  }
+
+  const startLongPress = (kind, target, extra = {}) => (e) => {
+    const touch = e.touches?.[0]
+    if (!touch) return
+    const x = touch.clientX
+    const y = touch.clientY
+    window.clearTimeout(longPressRef.current)
+    longPressRef.current = window.setTimeout(() => openCtxMenu(kind, x, y, target, extra), 450)
+  }
+
+  const cancelLongPress = () => { window.clearTimeout(longPressRef.current) }
 
   const updatePrefs = (patch) => {
     const next = { ...prefs, ...patch }
@@ -2666,7 +2691,7 @@ function MessagesView({
   const hideMessageForMe = (msgId) => {
     const current = Array.isArray(prefs.hiddenMsgIds) ? prefs.hiddenMsgIds : []
     if (!current.includes(msgId)) updatePrefs({ hiddenMsgIds: [...current, msgId] })
-    setMsgMenuId(null)
+    setCtxMenu(null)
     onFlash?.('Message deleted for you.')
   }
 
@@ -2712,25 +2737,24 @@ function MessagesView({
             const unread = unreadByConv[conv.id] || 0
             const cPrefs = readChatPrefs(conv.id)
             return (
-              <div key={conv.id} className="conv-row-wrap">
-                <button type="button" className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
-                  <Avatar profile={conv.person} size="small" />
-                  <div className="conv-copy">
-                    <strong>{cPrefs.nickname?.trim() || nameOf(conv.person)}</strong>
-                    <small>{cPrefs.muted ? 'Muted · ' : ''}@{conv.person?.username}</small>
-                  </div>
-                  {unread > 0 && <b className="nav-badge">{unread > 99 ? '99+' : unread}</b>}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn tiny conv-del-btn"
-                  title="Delete conversation"
-                  aria-label={`Delete chat with ${nameOf(conv.person)}`}
-                  onClick={(e) => { e.stopPropagation(); onDeleteConversation?.(conv) }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
+              <button
+                type="button"
+                key={conv.id}
+                className={`conversation-item${active?.id === conv.id ? ' active' : ''}`}
+                onClick={() => setActive(conv)}
+                onContextMenu={(e) => { e.preventDefault(); openCtxMenu('conv', e.clientX, e.clientY, conv) }}
+                onTouchStart={startLongPress('conv', conv)}
+                onTouchEnd={cancelLongPress}
+                onTouchMove={cancelLongPress}
+                title="Right-click for options"
+              >
+                <Avatar profile={conv.person} size="small" />
+                <div className="conv-copy">
+                  <strong>{cPrefs.nickname?.trim() || nameOf(conv.person)}</strong>
+                  <small>{cPrefs.muted ? 'Muted · ' : ''}@{conv.person?.username}</small>
+                </div>
+                {unread > 0 && <b className="nav-badge">{unread > 99 ? '99+' : unread}</b>}
+              </button>
             )
           })}
           {!visibleConversations.length && <p className="muted-note" style={{ padding: 12 }}>No conversations yet.</p>}
@@ -2958,7 +2982,13 @@ function MessagesView({
                       : timeStr
                     return (
                       <div key={m.id} className={`msg-row call-event-row ${mine ? 'mine' : 'theirs'}`}>
-                        <div className={`call-log-card${isMissed ? ' is-missed' : ''}${isDeclined ? ' is-declined' : ''}`}>
+                        <div
+                          className={`call-log-card${isMissed ? ' is-missed' : ''}${isDeclined ? ' is-declined' : ''}`}
+                          onContextMenu={(e) => { e.preventDefault(); openCtxMenu('msg', e.clientX, e.clientY, m, { isCall: true }) }}
+                          onTouchStart={startLongPress('msg', m, { isCall: true })}
+                          onTouchEnd={cancelLongPress}
+                          onTouchMove={cancelLongPress}
+                        >
                           <span className="call-log-icon"><CallIcon size={17} /></span>
                           <div className="call-log-copy">
                             <strong>{title}</strong>
@@ -2973,15 +3003,6 @@ function MessagesView({
                               Call back
                             </button>
                           )}
-                          <button
-                            type="button"
-                            className="icon-btn tiny msg-trash-btn"
-                            aria-label="Delete call log"
-                            title="Delete for me"
-                            onClick={() => hideMessageForMe(m.id)}
-                          >
-                            <Trash2 size={13} />
-                          </button>
                         </div>
                       </div>
                     )
@@ -2991,7 +3012,14 @@ function MessagesView({
                     <div key={m.id} className={`msg-row ${mine ? 'mine' : 'theirs'}`}>
                       {!mine && <button type="button" className="avatar-link" onClick={() => onNavigate?.(`/profile/${m.senderId}`)}><Avatar profile={profileMap.get(m.senderId)} size="tiny" /></button>}
                       <div className="msg-bubble-wrap">
-                        <div className="msg-bubble">
+                        <div
+                          className="msg-bubble"
+                          onContextMenu={(e) => { e.preventDefault(); openCtxMenu('msg', e.clientX, e.clientY, m) }}
+                          onTouchStart={startLongPress('msg', m)}
+                          onTouchEnd={cancelLongPress}
+                          onTouchMove={cancelLongPress}
+                          title="Right-click for options"
+                        >
                           {m.deletedForEveryone ? <p className="msg-deleted">Message deleted.</p> : (
                             <>
                               {m.body && <p>{m.body}</p>}
@@ -3005,37 +3033,12 @@ function MessagesView({
                             {mine && (seen
                               ? <span className="msg-seen-badge" title="Read"><CheckCheck size={14} aria-label="Seen" /></span>
                               : <span className="msg-sent-icon" title="Sent"><Check size={13} aria-label="Sent" /></span>)}
-                            <button
-                              type="button"
-                              className="msg-trash-btn"
-                              aria-label="Delete message"
-                              title="Delete message"
-                              onClick={() => setMsgMenuId((cur) => cur === m.id ? null : m.id)}
-                            >
-                              <Trash2 size={12} />
-                            </button>
                           </div>
                         </div>
                         {mine && m.id === lastSeenMineId && (
                           <span className="msg-seen-receipt">
                             <CheckCheck size={12} /> Seen{m.seenAt ? ` · ${timestampDate(m.seenAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}
                           </span>
-                        )}
-                        {msgMenuId === m.id && (
-                          <div
-                            className={`msg-delete-menu${mine ? ' is-mine' : ''}`}
-                            ref={(el) => { el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }}
-                          >
-                            <button type="button" onClick={() => hideMessageForMe(m.id)}>
-                              <Trash2 size={13} /> Delete for me
-                            </button>
-                            {mine && !m.deletedForEveryone && (
-                              <button type="button" className="is-danger" onClick={() => { setMsgMenuId(null); onDeleteForEveryone(m) }}>
-                                <Trash2 size={13} /> Delete for everyone
-                              </button>
-                            )}
-                            <button type="button" onClick={() => setMsgMenuId(null)}>Cancel</button>
-                          </div>
                         )}
                       </div>
                     </div>
@@ -3063,6 +3066,93 @@ function MessagesView({
           )}
         </section>
       </div>
+
+      {ctxMenu && (
+        <div className="ctx-menu-backdrop" onClick={() => setCtxMenu(null)} onContextMenu={(e) => { e.preventDefault(); setCtxMenu(null) }}>
+          <div
+            className="ctx-menu"
+            role="menu"
+            style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {ctxMenu.kind === 'msg' ? (
+              <>
+                {!ctxMenu.isCall && !ctxMenu.target.deletedForEveryone && ctxMenu.target.body && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(ctxMenu.target.body).catch(() => {})
+                      setCtxMenu(null)
+                      onFlash?.('Message copied.')
+                    }}
+                  >
+                    <Copy size={15} /> Copy text
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => hideMessageForMe(ctxMenu.target.id)}
+                >
+                  <Trash2 size={15} /> Delete for me
+                </button>
+                {!ctxMenu.isCall && ctxMenu.target.senderId === userId && !ctxMenu.target.deletedForEveryone && (
+                  <>
+                    <div className="ctx-menu-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="is-danger"
+                      onClick={() => { const msg = ctxMenu.target; setCtxMenu(null); onDeleteForEveryone(msg) }}
+                    >
+                      <Trash2 size={15} /> Delete for everyone
+                    </button>
+                  </>
+                )}
+              </>
+            ) : (
+              (() => {
+                const c = ctxMenu.target
+                const cPrefs = readChatPrefs(c.id)
+                return (
+                  <>
+                    <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); setActive(c) }}>
+                      <MessageCircle size={15} /> Open chat
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => { setCtxMenu(null); onNavigate?.(`/profile/${c.person?.id}`) }}>
+                      <UserRound size={15} /> View profile
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const next = { ...cPrefs, muted: !cPrefs.muted }
+                        saveChatPrefs(c.id, next)
+                        if (active?.id === c.id) setPrefs(next)
+                        setCtxMenu(null)
+                        onFlash?.(next.muted ? 'Chat notifications muted.' : 'Chat notifications unmuted.')
+                      }}
+                    >
+                      {cPrefs.muted ? <Bell size={15} /> : <BellOff size={15} />}
+                      {cPrefs.muted ? 'Unmute chat' : 'Mute chat'}
+                    </button>
+                    <div className="ctx-menu-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="is-danger"
+                      onClick={() => { setCtxMenu(null); onDeleteConversation?.(c) }}
+                    >
+                      <Trash2 size={15} /> Delete chat
+                    </button>
+                  </>
+                )
+              })()
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -3576,7 +3666,7 @@ function SettingsView({ user, profile, blocks, profileMap, theme, setTheme, acce
             onClick={() => setTheme?.('light')}
           >
             <span className="theme-mode-preview light"><Sun size={16} /></span>
-            <div><strong>Light Mode</strong><small>Crisp bright surface</small></div>
+            <div><strong>Light Mode</strong><small>Bright and crisp for daytime</small></div>
           </button>
           <button
             type="button"
@@ -3584,7 +3674,7 @@ function SettingsView({ user, profile, blocks, profileMap, theme, setTheme, acce
             onClick={() => setTheme?.('dark')}
           >
             <span className="theme-mode-preview dark"><Moon size={16} /></span>
-            <div><strong>Pitch Black</strong><small>Pure #000000 OLED dark</small></div>
+            <div><strong>Dark Mode</strong><small>Sleek true-black look for low light</small></div>
           </button>
         </div>
         <span className="theme-gallery-label">{theme === 'dark' ? 'Dark Mode Themes' : 'Light Mode Themes'}</span>
