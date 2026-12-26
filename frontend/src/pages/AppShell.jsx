@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
-  CircleHelp, Download, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
+  CircleHelp, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
   MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
   Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, X,
@@ -37,7 +37,7 @@ function pageFromPath(pathname) {
   return map[seg] || 'Feed'
 }
 
-export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleTheme }) {
+export function AppShell({ user, pathname, onNavigate, onFlash, theme, setTheme, toggleTheme, accentTheme, setAccentTheme }) {
   const page = pageFromPath(pathname)
   const viewingUserId = page === 'UserProfile' ? pathname.split('/')[2] : null
 
@@ -100,6 +100,10 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   const feedCursorRef = useRef(null)
   const commentCursorsRef = useRef(new Map())
   const messageCursorsRef = useRef(new Map())
+  const messagesCacheRef = useRef(new Map())
+  const [hiddenConvIds, setHiddenConvIds] = useState(() => {
+    try { return JSON.parse(window.localStorage.getItem(`socialpulse.hiddenConvs.${user.uid}`) || '[]') } catch { return [] }
+  })
   const activeMessageConversationRef = useRef(null)
   const profileMap = useMemo(() => new Map([...profiles, ...searchMatches].map((item) => [item.id, item])), [profiles, searchMatches])
   const blockedIds = useMemo(() => new Set(blocks.map((b) => b.blockedId)), [blocks])
@@ -421,11 +425,14 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     finally { setCommentLoading((c) => ({ ...c, [postId]: false })) }
   }, [user.uid, onFlash])
 
-  // Messages loading & read receipts
+  // Messages loading, instant cache & read receipts
   const markMessagesRead = useCallback(async (convId, msgs) => {
     const unread = msgs.filter((m) => m.senderId !== user.uid && !(Array.isArray(m.readBy) && m.readBy.includes(user.uid)))
     if (!unread.length) return
     setUnreadByConv((prev) => ({ ...prev, [convId]: 0 }))
+    // Optimistically reflect readBy in local state immediately
+    const unreadIds = new Set(unread.map((m) => m.id))
+    setMessages((curr) => curr.map((m) => unreadIds.has(m.id) ? { ...m, readBy: [...new Set([...(Array.isArray(m.readBy) ? m.readBy : []), user.uid])] } : m))
     await Promise.all(unread.slice(-15).map((m) =>
       updateDoc(doc(db, 'conversations', convId, 'messages', m.id), {
         readBy: [...new Set([...(Array.isArray(m.readBy) ? m.readBy : []), user.uid])],
@@ -438,7 +445,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     if (activeMessageConversationRef.current !== conversationId) {
       activeMessageConversationRef.current = conversationId
       messageCursorsRef.current.delete(conversationId)
-      setMessages([])
+      // Render cached messages instantaneously (0ms) while fresh messages load in the background.
+      setMessages(messagesCacheRef.current.get(conversationId) || [])
       setMessagesHasMore(false)
     }
     try {
@@ -446,8 +454,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
       messageCursorsRef.current.set(conversationId, snapshot.docs.at(-1) || null)
       setMessagesHasMore(snapshot.docs.length === 100)
       const list = snapshot.docs.map((item) => ({ id: item.id, ...item.data() })).reverse()
-      setMessages(list)
-      markMessagesRead(conversationId, list)
+      messagesCacheRef.current.set(conversationId, list)
+      if (activeMessageConversationRef.current === conversationId) {
+        setMessages(list)
+        markMessagesRead(conversationId, list)
+      }
     } catch (error) { onFlash(friendlyError(error), 'error') }
   }, [onFlash, markMessagesRead])
 
@@ -671,33 +682,39 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
 
   useEffect(() => () => { finishCall(false) }, [finishCall])
 
-  // Actions
+  // Actions — optimistic instant UI updates for snappy feel across the whole app
   const toggleReaction = async (parentPath, postOwnerId, mine, kind) => {
+    const removing = mine === kind
+    const isPost = parentPath.length === 2
+    const applyUpdate = (nextMine, delta) => (rows) => rows.map((post) => {
+      if (post.id !== parentPath[1]) return post
+      if (isPost) {
+        const reactions = (post.reactions || []).filter((i) => i.id !== user.uid)
+        if (nextMine) reactions.unshift({ id: user.uid, userId: user.uid, kind: nextMine })
+        return { ...post, mine: nextMine, reactionCount: Math.max(0, (post.reactionCount || 0) + delta), reactions: reactions.slice(0, 3) }
+      }
+      return {
+        ...post,
+        comments: (post.comments || []).map((c) => c.id !== parentPath[3] ? c : {
+          ...c, mine: nextMine, reactionCount: Math.max(0, (c.reactionCount || 0) + delta),
+        }),
+      }
+    })
+    const forwardDelta = mine ? (removing ? -1 : 0) : 1
+    const forwardUpdater = applyUpdate(removing ? null : kind, forwardDelta)
+    setPosts(forwardUpdater); setReels(forwardUpdater)
     try {
       const reactionRef = doc(db, ...parentPath, 'reactions', user.uid)
-      const removing = mine === kind
       if (removing) await deleteDoc(reactionRef)
       else {
         await setDoc(reactionRef, { userId: user.uid, kind, createdAt: serverTimestamp() })
-        if (parentPath.length === 2) pushNotification(postOwnerId, 'like', `${nameOf(profile)} reacted ${emojiFor(kind)} to your post`, '', 'post', parentPath[1])
+        if (isPost) pushNotification(postOwnerId, 'like', `${nameOf(profile)} reacted ${emojiFor(kind)} to your post`, '', 'post', parentPath[1])
       }
-      const isPost = parentPath.length === 2
-      const updater = (rows) => rows.map((post) => {
-        if (post.id !== parentPath[1]) return post
-        if (isPost) {
-          const reactions = (post.reactions || []).filter((i) => i.id !== user.uid)
-          if (!removing) reactions.unshift({ id: user.uid, userId: user.uid, kind })
-          return { ...post, mine: removing ? null : kind, reactionCount: Math.max(0, (post.reactionCount || 0) + (mine ? (removing ? -1 : 0) : 1)), reactions: reactions.slice(0, 3) }
-        }
-        return {
-          ...post,
-          comments: (post.comments || []).map((c) => c.id !== parentPath[3] ? c : {
-            ...c, mine: removing ? null : kind, reactionCount: Math.max(0, (c.reactionCount || 0) + (mine ? (removing ? -1 : 0) : 1)),
-          }),
-        }
-      })
-      setPosts(updater); setReels(updater)
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+    } catch (error) {
+      const revertUpdater = applyUpdate(mine || null, -forwardDelta)
+      setPosts(revertUpdater); setReels(revertUpdater)
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const addComment = async (postId, postOwnerId) => {
@@ -843,19 +860,24 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
   }
 
   const savePost = async (postId) => {
+    const ref = doc(db, 'profiles', user.uid, 'savedPosts', postId)
+    const wasSaved = savedIds.includes(postId)
+    if (wasSaved) {
+      setSavedIds((c) => c.filter((id) => id !== postId))
+      setSavedPosts((c) => c.filter((p) => p.id !== postId))
+      onFlash('Removed from saved.')
+    } else {
+      setSavedIds((c) => [...c, postId])
+      onFlash('Post saved.')
+    }
     try {
-      const ref = doc(db, 'profiles', user.uid, 'savedPosts', postId)
-      if (savedIds.includes(postId)) {
-        await deleteDoc(ref)
-        setSavedIds((c) => c.filter((id) => id !== postId))
-        setSavedPosts((c) => c.filter((p) => p.id !== postId))
-        onFlash('Removed from saved.')
-      } else {
-        await setDoc(ref, { postId, savedAt: serverTimestamp() })
-        setSavedIds((c) => [...c, postId])
-        onFlash('Post saved.')
-      }
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+      if (wasSaved) await deleteDoc(ref)
+      else await setDoc(ref, { postId, savedAt: serverTimestamp() })
+    } catch (error) {
+      if (wasSaved) setSavedIds((c) => [...c, postId])
+      else setSavedIds((c) => c.filter((id) => id !== postId))
+      onFlash(friendlyError(error), 'error')
+    }
   }
 
   const requestFriend = async (personId) => {
@@ -968,6 +990,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     if (!acceptedFriends.includes(person.id)) { onFlash('Become friends before starting a private chat.'); return }
     const conv = await ensureConversation(person)
     if (!conv) return
+    if (hiddenConvIds.includes(conv.id)) {
+      const nextHidden = hiddenConvIds.filter((id) => id !== conv.id)
+      setHiddenConvIds(nextHidden)
+      try { window.localStorage.setItem(`socialpulse.hiddenConvs.${user.uid}`, JSON.stringify(nextHidden)) } catch { /* ignore */ }
+    }
     setConversations((c) => [conv, ...c.filter((r) => r.id !== conv.id)])
     setActiveConversation(conv)
     onNavigate('/messages')
@@ -1269,26 +1296,38 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
     }
   }
 
-  const exportMyData = async () => {
-    try {
-      const [ownPosts, savedSnap] = await Promise.all([
-        getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), limit(500))),
-        getDocs(query(collection(db, 'profiles', user.uid, 'savedPosts'), limit(500))),
-      ])
-      const payload = {
-        exportedAt: new Date().toISOString(),
-        account: { uid: user.uid, email: user.email, emailVerified: user.emailVerified, createdAt: user.createdAt },
-        profile,
-        posts: ownPosts.docs.map((d) => ({ id: d.id, ...d.data() })),
-        savedPostIds: savedSnap.docs.map((d) => d.id),
-      }
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url; a.download = 'socialpulse-my-data.json'; a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-      onFlash('Your data export is ready.')
-    } catch (error) { onFlash(friendlyError(error), 'error') }
+  const deleteConversation = (conv) => {
+    if (!conv?.id) return
+    setConfirmState({
+      title: `Delete chat with ${nameOf(conv.person)}?`,
+      message: 'This clears the conversation from your Messages list and deletes your sent messages from this chat.',
+      confirmLabel: 'Delete chat',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          // Hide locally immediately so it vanishes cleanly in 0ms
+          const nextHidden = [...new Set([...hiddenConvIds, conv.id])]
+          setHiddenConvIds(nextHidden)
+          try {
+            window.localStorage.setItem(`socialpulse.hiddenConvs.${user.uid}`, JSON.stringify(nextHidden))
+            window.localStorage.removeItem(`socialpulse.chatPrefs.${conv.id}`)
+          } catch { /* ignore */ }
+          messagesCacheRef.current.delete(conv.id)
+          if (activeConversation?.id === conv.id) {
+            setActiveConversation(null)
+            setMessages([])
+            activeMessageConversationRef.current = null
+          }
+          setUnreadByConv((prev) => ({ ...prev, [conv.id]: 0 }))
+          // Best-effort cleanup of own sent messages on backend
+          getDocs(query(collection(db, 'conversations', conv.id, 'messages'), where('senderId', '==', user.uid), limit(100)))
+            .then((snap) => Promise.all(snap.docs.map((d) => deleteDoc(doc(db, 'conversations', conv.id, 'messages', d.id)).catch(() => {}))))
+            .catch(() => {})
+          onFlash('Conversation deleted.')
+        } catch (error) { onFlash(friendlyError(error), 'error') }
+        finally { setConfirmState(null) }
+      },
+    })
   }
 
   const markAllNotificationsRead = async () => {
@@ -1675,7 +1714,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
 
               {page === 'Messages' && (
                 <MessagesView
-                  conversations={conversations.filter((c) => c.person && !blockedIds.has(c.person.id))}
+                  conversations={conversations.filter((c) => c.person && !blockedIds.has(c.person.id) && !hiddenConvIds.includes(c.id))}
                   unreadByConv={unreadByConv}
                   active={activeConversation}
                   setActive={(conv) => { setActiveConversation(conv); if (conv) loadMessages(conv.id) }}
@@ -1687,6 +1726,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   profileMap={profileMap}
                   onSend={sendMessage}
                   onDeleteForEveryone={deleteMessageForEveryone}
+                  onDeleteConversation={deleteConversation}
                   onViewOnce={openViewOncePhoto}
                   onPreviewImage={setImagePreviewUrl}
                   onCall={startCall}
@@ -1775,9 +1815,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, toggleThe
                   blocks={blocks}
                   profileMap={profileMap}
                   theme={theme}
+                  setTheme={setTheme}
                   toggleTheme={toggleTheme}
+                  accentTheme={accentTheme}
+                  setAccentTheme={setAccentTheme}
                   onUnblock={unblockUser}
-                  onExport={exportMyData}
                   onReload={() => loadData(false)}
                   onNavigate={onNavigate}
                   onFlash={onFlash}
@@ -2555,7 +2597,7 @@ function formatCallDuration(sec) {
 
 function MessagesView({
   conversations, unreadByConv = {}, active, setActive, messages, messagesHasMore, loadingOlder, onLoadOlder,
-  userId, profileMap, onSend, onDeleteForEveryone, onViewOnce, onPreviewImage, onCall,
+  userId, profileMap, onSend, onDeleteForEveryone, onDeleteConversation, onViewOnce, onPreviewImage, onCall,
   onNavigate, onBlock, onReport, onFlash,
 }) {
   const [filter, setFilter] = useState('')
@@ -2611,6 +2653,9 @@ function MessagesView({
     : visibleMessages
   const sharedMedia = visibleMessages.filter((m) => m.mediaUrl && !m.viewOnce && !m.deletedForEveryone)
   const sharedLinks = visibleMessages.filter((m) => !m.deletedForEveryone && !parseCallEvent(m.body) && /https?:\/\/\S+/i.test(m.body || ''))
+  const lastSeenMineId = [...filteredMessages].reverse().find(
+    (m) => m.senderId === userId && !m.deletedForEveryone && !parseCallEvent(m.body) && Array.isArray(m.readBy) && m.readBy.some((id) => id !== userId),
+  )?.id || null
 
   const cycleDisappearing = () => {
     const order = ['off', '24h', '7d']
@@ -2636,14 +2681,25 @@ function MessagesView({
             const unread = unreadByConv[conv.id] || 0
             const cPrefs = readChatPrefs(conv.id)
             return (
-              <button type="button" key={conv.id} className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
-                <Avatar profile={conv.person} size="small" />
-                <div className="conv-copy">
-                  <strong>{cPrefs.nickname?.trim() || nameOf(conv.person)}</strong>
-                  <small>{cPrefs.muted ? 'Muted · ' : ''}@{conv.person?.username}</small>
-                </div>
-                {unread > 0 && <b className="nav-badge">{unread > 99 ? '99+' : unread}</b>}
-              </button>
+              <div key={conv.id} className="conv-row-wrap">
+                <button type="button" className={`conversation-item${active?.id === conv.id ? ' active' : ''}`} onClick={() => setActive(conv)}>
+                  <Avatar profile={conv.person} size="small" />
+                  <div className="conv-copy">
+                    <strong>{cPrefs.nickname?.trim() || nameOf(conv.person)}</strong>
+                    <small>{cPrefs.muted ? 'Muted · ' : ''}@{conv.person?.username}</small>
+                  </div>
+                  {unread > 0 && <b className="nav-badge">{unread > 99 ? '99+' : unread}</b>}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn tiny conv-del-btn"
+                  title="Delete conversation"
+                  aria-label={`Delete chat with ${nameOf(conv.person)}`}
+                  onClick={(e) => { e.stopPropagation(); onDeleteConversation?.(conv) }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
             )
           })}
           {!visibleConversations.length && <p className="muted-note" style={{ padding: 12 }}>No conversations yet.</p>}
@@ -2774,6 +2830,12 @@ function MessagesView({
                   <button type="button" className="cd-menu-row" onClick={() => onReport?.({ type: 'conversation', id: active.id, ownerId: active.person?.id, label: `Chat with ${nameOf(active.person)}` })}>
                     <span className="cd-menu-icon"><MessageSquareWarning size={19} /></span>
                     <span className="cd-menu-copy"><strong>Something isn&apos;t working</strong></span>
+                    <ChevronRight size={17} />
+                  </button>
+
+                  <button type="button" className="cd-menu-row is-danger" onClick={() => onDeleteConversation?.(active)}>
+                    <span className="cd-menu-icon"><Trash2 size={19} /></span>
+                    <span className="cd-menu-copy"><strong>Delete chat</strong><small>Remove this conversation from your inbox</small></span>
                     <ChevronRight size={17} />
                   </button>
                 </div>
@@ -2909,7 +2971,9 @@ function MessagesView({
                           )}
                           <div className="msg-meta">
                             <small>{timeStr}</small>
-                            {mine && (seen ? <CheckCheck size={13} aria-label="Seen" /> : <Check size={13} aria-label="Sent" />)}
+                            {mine && (seen
+                              ? <span className="msg-seen-badge" title="Read"><CheckCheck size={14} aria-label="Seen" /></span>
+                              : <span className="msg-sent-icon" title="Sent"><Check size={13} aria-label="Sent" /></span>)}
                             <button
                               type="button"
                               className="msg-trash-btn"
@@ -2921,6 +2985,11 @@ function MessagesView({
                             </button>
                           </div>
                         </div>
+                        {mine && m.id === lastSeenMineId && (
+                          <span className="msg-seen-receipt">
+                            <CheckCheck size={12} /> Seen{m.seenAt ? ` · ${timestampDate(m.seenAt)?.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : ''}
+                          </span>
+                        )}
                         {msgMenuId === m.id && (
                           <div
                             className={`msg-delete-menu${mine ? ' is-mine' : ''}`}
@@ -3415,7 +3484,15 @@ function MemberProfileView({ targetId, currentUserId, accepted, follows, blocked
   )
 }
 
-function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, onUnblock, onExport, onReload, onNavigate, onFlash }) {
+const GLOBAL_THEMES = [
+  { id: 'violet', lightName: 'Violet', darkName: 'Midnight', lightColor: '#6d4aff', darkColor: '#9575ff' },
+  { id: 'ocean', lightName: 'Ocean', darkName: 'Cyber Cyan', lightColor: '#0284c7', darkColor: '#38bdf8' },
+  { id: 'emerald', lightName: 'Emerald', darkName: 'Aurora', lightColor: '#059669', darkColor: '#34d399' },
+  { id: 'rose', lightName: 'Rose', darkName: 'Crimson', lightColor: '#e11d48', darkColor: '#fb7185' },
+  { id: 'amber', lightName: 'Amber', darkName: 'Solar', lightColor: '#d97706', darkColor: '#fbbf24' },
+]
+
+function SettingsView({ user, profile, blocks, profileMap, theme, setTheme, accentTheme = 'violet', setAccentTheme, onUnblock, onReload, onNavigate, onFlash }) {
   const [isPrivate, setIsPrivate] = useState(Boolean(profile?.isPrivate))
   const [messagePrivacy, setMessagePrivacy] = useState(profile?.messagePrivacy || 'friends')
   const [showActivity, setShowActivity] = useState(profile?.showActivity !== false)
@@ -3460,12 +3537,45 @@ function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, o
       <div className="page-heading"><div><span className="eyebrow">PREFERENCES &amp; COMPLIANCE</span><h1>Settings &amp; Privacy</h1></div></div>
 
       <section className="card settings-card">
-        <h2>Appearance</h2>
-        <div className="setting-row">
-          <div><strong>Color theme</strong><small>Switch between light and dark interface.</small></div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={toggleTheme}>
-            {theme === 'dark' ? <><Sun size={15} /> Light mode</> : <><Moon size={15} /> Dark mode</>}
+        <h2>Appearance &amp; Themes</h2>
+        <div className="theme-mode-grid">
+          <button
+            type="button"
+            className={`theme-mode-card${theme !== 'dark' ? ' is-active' : ''}`}
+            onClick={() => setTheme?.('light')}
+          >
+            <span className="theme-mode-preview light"><Sun size={16} /></span>
+            <div><strong>Light Mode</strong><small>Crisp bright surface</small></div>
           </button>
+          <button
+            type="button"
+            className={`theme-mode-card${theme === 'dark' ? ' is-active' : ''}`}
+            onClick={() => setTheme?.('dark')}
+          >
+            <span className="theme-mode-preview dark"><Moon size={16} /></span>
+            <div><strong>Pitch Black</strong><small>Pure #000000 OLED dark</small></div>
+          </button>
+        </div>
+        <span className="theme-gallery-label">{theme === 'dark' ? 'Dark Mode Themes' : 'Light Mode Themes'}</span>
+        <div className="theme-swatch-grid">
+          {GLOBAL_THEMES.map((t) => {
+            const swatch = theme === 'dark' ? t.darkColor : t.lightColor
+            const label = theme === 'dark' ? t.darkName : t.lightName
+            const active = accentTheme === t.id
+            return (
+              <button
+                key={t.id}
+                type="button"
+                className={`theme-swatch-card${active ? ' is-active' : ''}`}
+                onClick={() => setAccentTheme?.(t.id)}
+              >
+                <span className="theme-swatch-dot" style={{ background: swatch }}>
+                  {active && <Check size={13} />}
+                </span>
+                <span>{label}</span>
+              </button>
+            )
+          })}
         </div>
       </section>
 
@@ -3512,10 +3622,6 @@ function SettingsView({ user, profile, blocks, profileMap, theme, toggleTheme, o
 
       <section className="card settings-card">
         <h2>Data &amp; Legal (DPDP Act, 2023)</h2>
-        <div className="setting-row">
-          <div><strong>Export my data</strong><small>Download a JSON copy of your profile, posts, and saved items.</small></div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onExport}><Download size={15} /> Export JSON</button>
-        </div>
         <div className="legal-links-inline">
           <button type="button" className="text-link" onClick={() => onNavigate('/privacy')}>Privacy Policy</button>
           <button type="button" className="text-link" onClick={() => onNavigate('/terms')}>Terms</button>

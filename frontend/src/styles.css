@@ -29,26 +29,38 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #0f0e16;
-  --surface: #181722;
-  --surface-2: #201e2c;
-  --surface-hover: #282538;
-  --ink: #f2f1f8;
-  --ink-soft: #c7c4d6;
-  --muted: #9894ad;
-  --line: #2d2a3d;
-  --accent: #8b6cff;
-  --accent-dark: #7452f7;
-  --accent-soft: rgba(139, 108, 255, 0.16);
-  --danger: #ff6b7b;
-  --danger-soft: rgba(255, 107, 123, 0.14);
-  --success: #3dd39c;
-  --success-soft: rgba(61, 211, 156, 0.14);
-  --amber: #f4b24a;
-  --amber-soft: rgba(244, 178, 74, 0.15);
-  --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.55);
+  --bg: #000000;
+  --surface: #0a0a0d;
+  --surface-2: #121217;
+  --surface-hover: #1b1b22;
+  --ink: #f5f5f7;
+  --ink-soft: #cacad4;
+  --muted: #8f8f9b;
+  --line: #22222a;
+  --accent: #9575ff;
+  --accent-dark: #7d59f7;
+  --accent-soft: rgba(149, 117, 255, 0.18);
+  --danger: #ff6270;
+  --danger-soft: rgba(255, 98, 112, 0.15);
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.15);
+  --amber: #fbbf24;
+  --amber-soft: rgba(251, 191, 36, 0.15);
+  --shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
+  --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.85);
 }
+
+/* Global Accent Themes — Light Mode */
+:root[data-accent="ocean"] { --accent: #0284c7; --accent-dark: #0369a1; --accent-soft: #e0f2fe; }
+:root[data-accent="emerald"] { --accent: #059669; --accent-dark: #047857; --accent-soft: #d1fae5; }
+:root[data-accent="rose"] { --accent: #e11d48; --accent-dark: #be123c; --accent-soft: #ffe4e6; }
+:root[data-accent="amber"] { --accent: #d97706; --accent-dark: #b45309; --accent-soft: #fef3c7; }
+
+/* Global Accent Themes — Pitch Black Dark Mode */
+:root[data-theme="dark"][data-accent="ocean"] { --accent: #38bdf8; --accent-dark: #0ea5e9; --accent-soft: rgba(56, 189, 248, 0.16); }
+:root[data-theme="dark"][data-accent="emerald"] { --accent: #34d399; --accent-dark: #10b981; --accent-soft: rgba(52, 211, 153, 0.16); }
+:root[data-theme="dark"][data-accent="rose"] { --accent: #fb7185; --accent-dark: #f43f5e; --accent-soft: rgba(251, 113, 133, 0.16); }
+:root[data-theme="dark"][data-accent="amber"] { --accent: #fbbf24; --accent-dark: #f59e0b; --accent-soft: rgba(251, 191, 36, 0.16); }
 
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); line-height: 1.5; -webkit-font-smoothing: antialiased; }
@@ -650,6 +662,104 @@ body.has-call-banner::before {
 .msg-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-deleted { font-style: italic; opacity: 0.7; }
 .msg-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 11px; opacity: 0.85; justify-content: flex-end; }
+.msg-seen-badge { display: inline-flex; align-items: center; gap: 3px; color: #7dd3fc; font-weight: 700; }
+.msg-sent-icon { opacity: 0.78; }
+.msg-seen-receipt {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 1px;
+}
+.msg-seen-receipt svg { color: #0ea5e9; }
+.conv-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+.conv-row-wrap .conversation-item { flex: 1; min-width: 0; }
+.conv-del-btn { opacity: 0.45; flex: none; transition: opacity 0.14s ease, color 0.14s ease; }
+.conv-row-wrap:hover .conv-del-btn, .conv-del-btn:focus-visible { opacity: 1; color: var(--danger); }
+.cd-menu-row.is-danger strong, .cd-menu-row.is-danger .cd-menu-icon { color: var(--danger); }
+.cd-menu-row.is-danger:hover { background: var(--danger-soft); }
+
+/* Appearance Theme Gallery */
+.theme-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.theme-mode-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.14s ease, background 0.15s ease;
+}
+.theme-mode-card:hover { transform: translateY(-1px); border-color: var(--accent); }
+.theme-mode-card.is-active { border-color: var(--accent); background: var(--accent-soft); }
+.theme-mode-card strong, .theme-mode-card small { display: block; line-height: 1.25; }
+.theme-mode-card strong { font-size: 13.5px; }
+.theme-mode-card small { font-size: 11.5px; color: var(--muted); }
+.theme-mode-preview {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(128, 128, 128, 0.28);
+}
+.theme-mode-preview.light { background: #f5f5fa; color: #1d1b28; }
+.theme-mode-preview.dark { background: #000000; color: #f5f5f7; border-color: #2f2f38; }
+.theme-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 9px;
+  margin-top: 6px;
+}
+.theme-swatch-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.14s ease;
+}
+.theme-swatch-card:hover { transform: translateY(-1px); border-color: var(--accent); }
+.theme-swatch-card.is-active { border-color: var(--accent); background: var(--accent-soft); }
+.theme-swatch-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex: none;
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+.theme-gallery-label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin-top: 8px; }
+:root[data-theme="dark"] .call-top-banner {
+  background: rgba(12, 12, 16, 0.96);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+:root[data-theme="dark"] .mobile-pill-nav {
+  background: rgba(8, 8, 10, 0.42);
+}
 .msg-bubble-wrap { max-width: 78%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; position: relative; }
 .msg-row.mine .msg-bubble-wrap { align-items: flex-end; }
 .msg-bubble-wrap .msg-bubble { max-width: 100%; }

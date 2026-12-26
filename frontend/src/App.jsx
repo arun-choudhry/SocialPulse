@@ -54,11 +54,19 @@ export default function App() {
   const [theme, setTheme] = useState(() => {
     try { return window.localStorage.getItem('socialpulse.theme') || 'light' } catch { return 'light' }
   })
+  const [accentTheme, setAccentTheme] = useState(() => {
+    try { return window.localStorage.getItem('socialpulse.accent') || 'violet' } catch { return 'violet' }
+  })
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     try { window.localStorage.setItem('socialpulse.theme', theme) } catch { /* ignore */ }
   }, [theme])
+
+  useEffect(() => {
+    document.documentElement.dataset.accent = accentTheme
+    try { window.localStorage.setItem('socialpulse.accent', accentTheme) } catch { /* ignore */ }
+  }, [accentTheme])
 
   const flash = useCallback((message, type = 'success') => {
     setToast({ message, type })
@@ -94,25 +102,26 @@ export default function App() {
       return <AdminConsole pathname={lower} user={user} onNavigate={navigate} onFlash={flash} />
     }
 
-    if (lower === '/login') return user ? <AppShell user={user} pathname="/feed" onNavigate={navigate} onFlash={flash} theme={theme} toggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} /> : <AuthPage mode="login" search={search} onNavigate={navigate} />
-    if (lower === '/register' || lower === '/signup') return user ? <AppShell user={user} pathname="/feed" onNavigate={navigate} onFlash={flash} theme={theme} toggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))} /> : <AuthPage mode="register" search={search} onNavigate={navigate} />
+    const shellProps = {
+      user,
+      onNavigate: navigate,
+      onFlash: flash,
+      theme,
+      setTheme,
+      toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+      accentTheme,
+      setAccentTheme,
+    }
+
+    if (lower === '/login') return user ? <AppShell {...shellProps} pathname="/feed" /> : <AuthPage mode="login" search={search} onNavigate={navigate} />
+    if (lower === '/register' || lower === '/signup') return user ? <AppShell {...shellProps} pathname="/feed" /> : <AuthPage mode="register" search={search} onNavigate={navigate} />
     if (lower === '/forgot-password') return <AuthPage mode="forgot" search={search} onNavigate={navigate} />
     if (lower === '/reset-password') return <AuthPage mode="reset" search={search} onNavigate={navigate} />
     if (lower === '/verify-email') return <AuthPage mode="verify" search={search} onNavigate={navigate} />
 
     if (!user) return <LandingPage onNavigate={navigate} />
 
-    return (
-      <AppShell
-        key={user.uid}
-        user={user}
-        pathname={pathname}
-        onNavigate={navigate}
-        onFlash={flash}
-        theme={theme}
-        toggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-      />
-    )
+    return <AppShell key={user.uid} {...shellProps} pathname={pathname} />
   })()
 
   return (
