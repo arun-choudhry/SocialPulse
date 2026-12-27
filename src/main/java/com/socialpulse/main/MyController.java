@@ -11,7 +11,7 @@ public class MyController {
             "/login", "/Login",
             "/register", "/signup", "/Signup",
             "/forgot-password", "/reset-password", "/verify-email",
-            "/feed", "/reels", "/friends", "/messages", "/calls",
+            "/feed", "/reels", "/friends", "/followers", "/following", "/people", "/messages", "/calls",
             "/saved", "/profile", "/profile/{id}", "/notifications",
             "/search", "/settings", "/privacy-settings",
             "/privacy", "/terms", "/guidelines", "/support", "/grievance",

@@ -37,9 +37,9 @@ function pageFromPath(pathname) {
   if (pathname.startsWith('/profile/')) return 'UserProfile'
   const seg = pathname.split('/')[1] || 'feed'
   const map = {
-    feed: 'Feed', reels: 'Reels', friends: 'Friends', messages: 'Messages', calls: 'Calls',
-    saved: 'Saved', profile: 'Profile', notifications: 'Notifications', search: 'Search',
-    settings: 'Settings', 'privacy-settings': 'Settings',
+    feed: 'Feed', reels: 'Reels', friends: 'Friends', followers: 'Friends', following: 'Friends', people: 'Friends',
+    messages: 'Messages', calls: 'Calls', saved: 'Saved', profile: 'Profile', notifications: 'Notifications',
+    search: 'Search', settings: 'Settings', 'privacy-settings': 'Settings',
   }
   return map[seg] || 'Feed'
 }
@@ -968,19 +968,19 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     const id = pairId(user.uid, personId)
     const existingLocal = friendRequests.find((r) => r.id === id)
     if (existingLocal) {
-      if (existingLocal.status === 'accepted') { onFlash('You are already friends.'); return }
+      if (existingLocal.status === 'accepted') { onFlash('You are already following each other.'); return }
       if (existingLocal.addresseeId === user.uid) {
         await acceptFriend(existingLocal)
         return
       }
-      onFlash('Friend request already sent.'); return
+      onFlash('Follow request already sent.'); return
     }
     const optimistic = { id, requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: Timestamp.now() }
     setFriendRequests((rows) => [...rows.filter((r) => r.id !== id), optimistic])
-    onFlash(`Friend request sent to ${nameOf(profileMap.get(personId))}.`)
+    onFlash(`Follow request sent to ${nameOf(profileMap.get(personId))}.`)
     try {
       await setDoc(doc(db, 'friendRequests', id), { requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: serverTimestamp() })
-      pushNotification(personId, 'friend_request', `${nameOf(profile)} sent you a friend request`, '', 'user', user.uid)
+      pushNotification(personId, 'follow_request', `${nameOf(profile)} requested to follow you`, '', 'user', user.uid)
     } catch (error) {
       setFriendRequests((rows) => rows.filter((r) => r.id !== id))
       onFlash(friendlyError(error), 'error')
@@ -990,15 +990,28 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const acceptFriend = async (request) => {
     const prev = friendRequests
     setFriendRequests((rows) => rows.map((r) => r.id === request.id ? { ...r, status: 'accepted' } : r))
-    onFlash('You are now friends & following each other!')
+    onFlash('Now following each other!')
     try {
       await updateDoc(doc(db, 'friendRequests', request.id), { status: 'accepted' })
-      // Keep mutual follow rows in sync so friends === followers everywhere.
       const otherId = request.requesterId === user.uid ? request.addresseeId : request.requesterId
       setDoc(doc(db, 'follows', `${user.uid}__${otherId}`), {
         followerId: user.uid, followingId: otherId, status: 'accepted', createdAt: serverTimestamp(),
       }).catch(() => {})
-      pushNotification(request.requesterId, 'friend_accepted', `${nameOf(profile)} accepted your friend request`, '', 'user', user.uid)
+      pushNotification(request.requesterId, 'follow', `${nameOf(profile)} accepted your follow request`, '', 'user', user.uid)
+    } catch (error) {
+      setFriendRequests(prev)
+      onFlash(friendlyError(error), 'error')
+    }
+  }
+
+  const unfollowUser = async (person) => {
+    const id = pairId(user.uid, person.id)
+    const prev = friendRequests
+    setFriendRequests((rows) => rows.filter((r) => r.id !== id))
+    onFlash(`Unfollowed ${nameOf(person)}.`)
+    try {
+      await deleteDoc(doc(db, 'friendRequests', id))
+      deleteDoc(doc(db, 'follows', `${user.uid}__${person.id}`)).catch(() => {})
     } catch (error) {
       setFriendRequests(prev)
       onFlash(friendlyError(error), 'error')
@@ -1498,7 +1511,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const navItems = [
     { path: '/feed', key: 'Feed', label: 'Feed', icon: Home },
     { path: '/reels', key: 'Reels', label: 'Reels', icon: Film },
-    { path: '/friends', key: 'Friends', label: 'Friends', icon: Users, badge: inboundRequests.length || null },
+    { path: '/followers', key: 'Friends', label: 'Followers', icon: Users, badge: inboundRequests.length || null },
     { path: '/messages', key: 'Messages', label: 'Messages', icon: MessageCircle, badge: totalUnreadMessages || null },
     { path: '/calls', key: 'Calls', label: 'Calls', icon: Phone },
     { path: '/saved', key: 'Saved', label: 'Saved', icon: Bookmark },
@@ -1661,7 +1674,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
               <span>{nameOf(person)}</span>
             </button>
           ))}
-          {!friends.length && <p className="rail-empty">Add friends to start chatting.</p>}
+          {!friends.length && <p className="rail-empty">Follow people to start chatting.</p>}
 
           <div className="rail-bottom">
             <button type="button" onClick={() => onNavigate('/support')}><CircleHelp size={16} /> Help &amp; Support</button>
@@ -1749,7 +1762,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
               )}
 
               {page === 'Friends' && (
-                <FriendsView
+                <FollowersView
                   userId={user.uid}
                   profiles={profiles.filter((p) => !blockedIds.has(p.id))}
                   searchResults={searchMatches.filter((p) => !blockedIds.has(p.id))}
@@ -1759,6 +1772,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   onRequest={requestFriend}
                   onAccept={acceptFriend}
                   onDecline={declineFriend}
+                  onUnfollow={unfollowUser}
                   onBlock={blockUser}
                   onMessage={openChat}
                   onNavigate={onNavigate}
@@ -1858,6 +1872,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   onEditPost={editPost}
                   onDeletePost={requestDeletePost}
                   onPreviewPhoto={setImagePreviewUrl}
+                  onOpenFollowers={() => { setFriendsTab('Followers'); onNavigate('/followers') }}
+                  onOpenFollowing={() => { setFriendsTab('Following'); onNavigate('/following') }}
                   onNavigate={onNavigate}
                   onFlash={onFlash}
                 />
@@ -1871,6 +1887,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   outgoing={outboundRequests}
                   blocked={blockedIds.has(viewingUserId)}
                   onRequest={requestFriend}
+                  onUnfollow={unfollowUser}
                   onBlock={blockUser}
                   onUnblock={unblockUser}
                   onMessage={openChat}
@@ -1921,7 +1938,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   <strong>{nameOf(person)}</strong>
                   <small>@{person.username}</small>
                 </div>
-                <button type="button" className="icon-btn tiny add-btn" title="Add friend" onClick={() => requestFriend(person.id)}>
+                <button type="button" className="icon-btn tiny add-btn" title="Follow" aria-label={`Follow ${nameOf(person)}`} onClick={() => requestFriend(person.id)}>
                   <UserPlus size={15} />
                 </button>
               </div>
@@ -2175,7 +2192,7 @@ function FeedView({
             <button type="button" className={`tool-btn${showGifInput ? ' active' : ''}`} onClick={() => { setShowGifInput((v) => !v); setMediaFile(null) }}><Smile size={16} /> GIF</button>
             <select className="visibility-select" value={visibility} onChange={(e) => setVisibility(e.target.value)} aria-label="Post visibility">
               <option value="public">Public</option>
-              <option value="friends">Friends</option>
+              <option value="friends">Followers</option>
               <option value="private">Only me</option>
             </select>
           </div>
@@ -2569,15 +2586,15 @@ function ReelsView({ reels, onReact, onNavigate }) {
   )
 }
 
-function FriendsView({
+function FollowersView({
   userId, profiles, searchResults, accepted, incoming, outgoing,
-  onRequest, onAccept, onDecline,
+  onRequest, onAccept, onDecline, onUnfollow,
   onBlock, onMessage, onNavigate, search, setSearch, tab: controlledTab, setTab: setControlledTab,
 }) {
   const [localTab, setLocalTab] = useState('Discover')
-  const tab = controlledTab || localTab
+  const tab = (controlledTab === 'Friends' ? 'Followers' : controlledTab) || localTab
   const setTab = setControlledTab || setLocalTab
-  const friends = profiles.filter((p) => accepted.includes(p.id))
+  const connections = profiles.filter((p) => accepted.includes(p.id))
   const source = search.trim().length >= 2 ? searchResults : profiles
   const discover = source.filter((p) => p.id !== userId && !accepted.includes(p.id))
 
@@ -2586,13 +2603,14 @@ function FriendsView({
       <div className="page-heading">
         <div>
           <span className="eyebrow">PEOPLE &amp; CONNECTIONS</span>
-          <h1>Friends</h1>
-          <p>{friends.length} {friends.length === 1 ? 'friend' : 'friends'} · Friends and followers are unified</p>
+          <h1>Followers &amp; Following</h1>
+          <p>{connections.length} followers · {connections.length} following</p>
         </div>
       </div>
       <div className="tabs-bar">
         <button type="button" className={tab === 'Discover' ? 'active' : ''} onClick={() => setTab('Discover')}>Discover</button>
-        <button type="button" className={tab === 'Friends' ? 'active' : ''} onClick={() => setTab('Friends')}>Friends ({friends.length})</button>
+        <button type="button" className={tab === 'Followers' ? 'active' : ''} onClick={() => setTab('Followers')}>Followers ({connections.length})</button>
+        <button type="button" className={tab === 'Following' ? 'active' : ''} onClick={() => setTab('Following')}>Following ({connections.length})</button>
         <button type="button" className={tab === 'Requests' ? 'active' : ''} onClick={() => setTab('Requests')}>Requests ({incoming.length})</button>
       </div>
 
@@ -2613,7 +2631,7 @@ function FriendsView({
                   <p>{person.bio || person.headline || 'SocialPulse member'}</p>
                   <div className="person-actions">
                     <button type="button" className={`btn btn-sm ${pending ? 'btn-secondary' : 'btn-primary'}`} disabled={pending} onClick={() => onRequest(person.id)}>
-                      {pending ? <><Check size={14} /> Requested</> : <><UserPlus size={14} /> Add friend</>}
+                      {pending ? <><Check size={14} /> Requested</> : <><UserPlus size={14} /> Follow</>}
                     </button>
                     <button type="button" className="icon-btn tiny" title="Block user" onClick={() => onBlock(person)}><Ban size={14} /></button>
                   </div>
@@ -2625,14 +2643,14 @@ function FriendsView({
         </>
       )}
 
-      {tab === 'Friends' && (
-        friends.length ? (
+      {tab === 'Followers' && (
+        connections.length ? (
           <div className="people-grid">
-            {friends.map((person) => (
+            {connections.map((person) => (
               <article className="card person-card" key={person.id}>
                 <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}><Avatar profile={person} size="large" /></button>
                 <button type="button" className="person-name-btn" onClick={() => onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
-                <small>@{person.username} · Mutual</small>
+                <small>@{person.username} · Follows you</small>
                 <div className="person-actions">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(person)}><MessageCircle size={14} /> Message</button>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate(`/profile/${person.id}`)}>Profile</button>
@@ -2640,7 +2658,25 @@ function FriendsView({
               </article>
             ))}
           </div>
-        ) : <EmptyState icon={<Users size={22} />} title="No friends yet" text="Send friend requests from Discover to build your circle." />
+        ) : <EmptyState icon={<Users size={22} />} title="No followers yet" text="Follow people from Discover to grow your circle." />
+      )}
+
+      {tab === 'Following' && (
+        connections.length ? (
+          <div className="people-grid">
+            {connections.map((person) => (
+              <article className="card person-card" key={person.id}>
+                <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}><Avatar profile={person} size="large" /></button>
+                <button type="button" className="person-name-btn" onClick={() => onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
+                <small>@{person.username} · Following</small>
+                <div className="person-actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(person)}><MessageCircle size={14} /> Message</button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onUnfollow?.(person)}>Unfollow</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : <EmptyState icon={<Users size={22} />} title="Not following anyone yet" text="Tap Follow on people in Discover to start connecting." />
       )}
 
       {tab === 'Requests' && (
@@ -2652,7 +2688,7 @@ function FriendsView({
                 <button type="button" className="avatar-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}><Avatar profile={person} /></button>
                 <div className="row-copy">
                   <button type="button" className="row-name-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
-                  <small>Friend request · {dateLabel(req.createdAt)}</small>
+                  <small>Follow request · {dateLabel(req.createdAt)}</small>
                 </div>
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => onAccept(req)}>Accept</button>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => onDecline(req)}>Decline</button>
@@ -3297,7 +3333,7 @@ function CallsView({ friends, onCall, onNavigate }) {
             <button type="button" className="icon-btn" onClick={() => onCall(p, 'video')}><Video size={17} /></button>
           </div>
         ))}
-        {!friends.length && <p className="muted-note center">Add friends to start calling.</p>}
+        {!friends.length && <p className="muted-note center">Follow people to start calling.</p>}
       </div>
       <p className="muted-note"><Info size={14} style={{ verticalAlign: 'middle' }} /> Some restrictive networks may require a TURN relay server for peer-to-peer calls.</p>
     </div>
@@ -3356,7 +3392,7 @@ function NotificationsView({
         <div className="card device-notif-banner">
           <div>
             <strong>Get real-time device alerts</strong>
-            <small>Receive instant notifications for likes, comments, messages, friend requests, and calls.</small>
+            <small>Receive instant notifications for likes, comments, messages, follow requests, and calls.</small>
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={onEnableDeviceNotifications}>
             <Bell size={14} /> Allow notifications
@@ -3406,7 +3442,7 @@ function NotificationsView({
   )
 }
 
-function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount: _friendsCount, hasAlerts = false, onOpenSwitcher, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
+function OwnProfileView({ profile, user, posts, followersCount, followingCount, friendsCount: _friendsCount, hasAlerts = false, onOpenSwitcher, onOpenFollowers, onOpenFollowing, onReload, onEditPost, onDeletePost, onPreviewPhoto, onNavigate, onFlash }) {
   const [editing, setEditing] = useState(false)
   const [tab, setTab] = useState('grid')
   const [editingPostId, setEditingPostId] = useState(null)
@@ -3541,8 +3577,8 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
             <h2 className="profile-display-name">{nameOf(profile)}</h2>
             <div className="profile-triple-stats">
               <button type="button" onClick={() => setTab('grid')}><strong>{posts.length}</strong><span>posts</span></button>
-              <button type="button" onClick={() => onNavigate('/friends')}><strong>{followersCount}</strong><span>followers</span></button>
-              <button type="button" onClick={() => onNavigate('/friends')}><strong>{followingCount}</strong><span>following</span></button>
+              <button type="button" onClick={() => (onOpenFollowers ? onOpenFollowers() : onNavigate('/followers'))}><strong>{followersCount}</strong><span>followers</span></button>
+              <button type="button" onClick={() => (onOpenFollowing ? onOpenFollowing() : onNavigate('/following'))}><strong>{followingCount}</strong><span>following</span></button>
             </div>
           </div>
         </div>
@@ -3684,7 +3720,7 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
   )
 }
 
-function MemberProfileView({ targetId, currentUserId, accepted, outgoing = [], blocked, onRequest, onBlock, onUnblock, onMessage, onReport, onNavigate }) {
+function MemberProfileView({ targetId, currentUserId, accepted, outgoing = [], blocked, onRequest, onUnfollow, onBlock, onUnblock, onMessage, onReport, onNavigate }) {
   const [target, setTarget] = useState(null)
   const [targetPosts, setTargetPosts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -3722,12 +3758,12 @@ function MemberProfileView({ targetId, currentUserId, accepted, outgoing = [], b
                 <>
                   {isFriend ? (
                     <>
-                      <span className="btn btn-secondary btn-sm is-static" aria-label="Friends"><Check size={14} /> Friends</span>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => onUnfollow?.(target)}><Check size={14} /> Following</button>
                       <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(target)}><MessageCircle size={15} /> Message</button>
                     </>
                   ) : (
                     <button type="button" className={`btn btn-sm ${isPending ? 'btn-secondary' : 'btn-primary'}`} disabled={isPending} onClick={() => onRequest(target.id)}>
-                      {isPending ? <><Check size={15} /> Requested</> : <><UserPlus size={15} /> Add friend</>}
+                      {isPending ? <><Check size={15} /> Requested</> : <><UserPlus size={15} /> Follow</>}
                     </button>
                   )}
                   <button type="button" className="icon-btn" title="Report user" onClick={() => onReport({ type: 'user', id: target.id, ownerId: target.id, label: nameOf(target) })}><Flag size={16} /></button>
@@ -3880,7 +3916,7 @@ function SettingsView({
         <label className="setting-row">
           <div>
             <strong>All device alerts</strong>
-            <small>Likes, comments, messages, friend requests, follows, and incoming or missed calls.</small>
+            <small>Likes, comments, messages, follow requests, and incoming or missed calls.</small>
           </div>
           <input
             type="checkbox"
@@ -3926,7 +3962,7 @@ function SettingsView({
         <label className="field">
           <span>Who can message you</span>
           <select value={messagePrivacy} onChange={(e) => setMessagePrivacy(e.target.value)}>
-            <option value="friends">Friends only</option>
+            <option value="friends">Mutual followers</option>
             <option value="everyone">Everyone</option>
             <option value="nobody">Nobody</option>
           </select>
