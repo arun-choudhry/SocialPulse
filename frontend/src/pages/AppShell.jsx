@@ -17,6 +17,11 @@ import {
 import { uploadCloudinaryFile } from '../lib/cloudinary'
 import { apiRequest } from '../lib/api'
 import {
+  getDeviceNotificationPermission, isDeviceNotificationEnabled, registerNotificationServiceWorker,
+  requestDeviceNotificationPermission, sendTestDeviceNotification, setDeviceNotificationEnabled,
+  showDeviceNotification,
+} from '../lib/deviceNotifications'
+import {
   asProfile, COMMENT_PAGE_SIZE, dateLabel, emojiFor, FEED_PAGE_SIZE, friendlyError,
   initialsOf, mediaKindForFile, nameOf, normalizeDisplayName, pairId, reactionOptions,
   safeHttpsMediaUrl, safeWebsiteValue, shapeProfile, timestampDate, videoDurationOf,
@@ -83,6 +88,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const [call, setCall] = useState(null)
   const [callVersion, setCallVersion] = useState(0)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
+  const [deviceNotifPermission, setDeviceNotifPermission] = useState(getDeviceNotificationPermission)
+  const [deviceNotifEnabled, setDeviceNotifEnabled] = useState(isDeviceNotificationEnabled)
+  const seenNotifIdsRef = useRef(new Set())
+  const notifsSeededRef = useRef(false)
+  const openNotificationRef = useRef(null)
   const [highlightedPostId, setHighlightedPostId] = useState(null)
   const [friendsTab, setFriendsTab] = useState('Discover')
   const [reportTarget, setReportTarget] = useState(null)
@@ -139,10 +149,76 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     }).catch(() => {})
   }, [user.uid])
 
+  const enableDeviceNotifications = useCallback(async () => {
+    const result = await requestDeviceNotificationPermission()
+    setDeviceNotifPermission(result.permission)
+    if (result.granted) {
+      setDeviceNotifEnabled(true)
+      onFlash('Device notifications enabled for all alerts.')
+      sendTestDeviceNotification().catch(() => {})
+    } else if (result.permission === 'denied') {
+      onFlash('Notifications are blocked in your browser settings. Allow them for this site to receive alerts.', 'error')
+    } else if (result.permission === 'unsupported') {
+      onFlash('This browser does not support device notifications.', 'error')
+    }
+    return result
+  }, [onFlash])
+
+  const toggleDeviceNotifications = useCallback(async (nextEnabled) => {
+    if (nextEnabled) {
+      if (getDeviceNotificationPermission() !== 'granted') {
+        await enableDeviceNotifications()
+        return
+      }
+      setDeviceNotificationEnabled(true)
+      setDeviceNotifEnabled(true)
+      onFlash('Device notifications turned on.')
+    } else {
+      setDeviceNotificationEnabled(false)
+      setDeviceNotifEnabled(false)
+      onFlash('Device notifications paused.')
+    }
+  }, [enableDeviceNotifications, onFlash])
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined
+    if (getDeviceNotificationPermission() === 'granted') {
+      registerNotificationServiceWorker()
+    }
+    const onMessage = (event) => {
+      if (event.data?.type !== 'socialpulse:open-notification') return
+      if (event.data.notification) {
+        openNotificationRef.current?.(event.data.notification)
+      } else if (event.data.url) {
+        onNavigate(event.data.url)
+      }
+    }
+    navigator.serviceWorker.addEventListener?.('message', onMessage)
+    return () => navigator.serviceWorker.removeEventListener?.('message', onMessage)
+  }, [onNavigate])
+
   const loadNotifications = useCallback(async () => {
     try {
       const res = await apiRequest('/api/notifications?limit=40')
-      setNotifications(res.notifications || [])
+      const list = res.notifications || []
+      if (!notifsSeededRef.current) {
+        list.forEach((item) => { if (item?.id) seenNotifIdsRef.current.add(item.id) })
+        notifsSeededRef.current = true
+      } else {
+        const fresh = list.filter((item) => item?.id && !item.read && !seenNotifIdsRef.current.has(item.id))
+        list.forEach((item) => { if (item?.id) seenNotifIdsRef.current.add(item.id) })
+        fresh.slice(0, 5).forEach((item) => {
+          showDeviceNotification({
+            id: item.id,
+            title: item.title || 'SocialPulse',
+            body: item.body || '',
+            tag: `notif-${item.id}`,
+            notification: item,
+            onClick: (clicked) => { if (clicked) openNotificationRef.current?.(clicked) },
+          }).catch(() => {})
+        })
+      }
+      setNotifications(list)
       setUnreadNotifications(Number(res.unreadCount) || 0)
     } catch { /* silent background poll */ }
   }, [])
@@ -334,7 +410,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   // Periodic background refresh for notifications & unread message counts (visibility-aware)
   useEffect(() => {
     const timer = window.setInterval(() => {
-      if (!document.hidden && !window.__socialPulseCallActive) loadNotifications()
+      if (window.__socialPulseCallActive) return
+      const allowHidden = getDeviceNotificationPermission() === 'granted' && isDeviceNotificationEnabled()
+      if (!document.hidden || allowHidden) loadNotifications()
     }, 15000)
     return () => window.clearInterval(timer)
   }, [loadNotifications])
@@ -655,8 +733,18 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
           if (payload.type === 'offer') {
             const created = timestampDate(payload.createdAt)
             if (current || (created && Date.now() - created.getTime() > 90_000)) return
-            setCall({ incoming: true, callId: payload.callId, mode: payload.mode, conversationId: conversation.id, otherUserId: payload.from, person: profileMapRef.current.get(payload.from), offer: payload.description, pendingIce: pendingIceRef.current.get(payload.callId) || [], connectionState: 'ringing' })
+            const caller = profileMapRef.current.get(payload.from)
+            setCall({ incoming: true, callId: payload.callId, mode: payload.mode, conversationId: conversation.id, otherUserId: payload.from, person: caller, offer: payload.description, pendingIce: pendingIceRef.current.get(payload.callId) || [], connectionState: 'ringing' })
             pendingIceRef.current.delete(payload.callId)
+            showDeviceNotification({
+              id: `call-${payload.callId}`,
+              title: `Incoming ${payload.mode === 'video' ? 'video' : 'voice'} call`,
+              body: `${nameOf(caller)} is calling you on SocialPulse`,
+              tag: `call-${payload.callId}`,
+              url: '/messages',
+              requireInteraction: true,
+              onClick: () => { try { window.focus() } catch { /* ignore */ } },
+            }).catch(() => {})
           } else if (payload.type === 'end' && current?.callId === payload.callId) {
             finishCall(false)
           } else if (payload.type === 'answer' && current?.callId === payload.callId) {
@@ -1437,6 +1525,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     if (n.actorId) { onNavigate(`/profile/${n.actorId}`); return }
     onNavigate('/feed')
   }
+  openNotificationRef.current = openNotification
 
   useEffect(() => {
     if (page !== 'Feed' || !highlightedPostId) return undefined
@@ -1560,6 +1649,12 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   <strong>Notifications</strong>
                   <button type="button" className="text-link" onClick={() => { setNotificationsOpen(false); onNavigate('/notifications') }}>See all</button>
                 </div>
+                {deviceNotifPermission === 'default' && (
+                  <button type="button" className="device-notif-cta" onClick={enableDeviceNotifications}>
+                    <Bell size={14} />
+                    <span>Turn on device alerts</span>
+                  </button>
+                )}
                 {notifications.slice(0, 5).map((n) => {
                   const meta = notificationMeta(n)
                   const Icon = meta.icon
@@ -1795,6 +1890,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   onMarkAllRead={markAllNotificationsRead}
                   onOpen={openNotification}
                   onMarkRead={markNotificationRead}
+                  deviceNotifPermission={deviceNotifPermission}
+                  deviceNotifEnabled={deviceNotifEnabled}
+                  onEnableDeviceNotifications={enableDeviceNotifications}
                   onDelete={async (id) => {
                     await apiRequest(`/api/notifications/${id}`, { method: 'DELETE' }).catch(() => {})
                     const target = notifications.find((i) => i.id === id)
@@ -1853,6 +1951,10 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   toggleTheme={toggleTheme}
                   accentTheme={accentTheme}
                   setAccentTheme={setAccentTheme}
+                  deviceNotifPermission={deviceNotifPermission}
+                  deviceNotifEnabled={deviceNotifEnabled}
+                  onEnableDeviceNotifications={enableDeviceNotifications}
+                  onToggleDeviceNotifications={toggleDeviceNotifications}
                   onUnblock={unblockUser}
                   onReload={() => loadData(false)}
                   onNavigate={onNavigate}
@@ -3286,13 +3388,44 @@ function notificationMeta(n) {
   return { icon: Bell, tone: 'tone-default', label: 'Open' }
 }
 
-function NotificationsView({ notifications, unreadCount, onMarkAllRead, onOpen, onMarkRead, onDelete }) {
+function NotificationsView({
+  notifications, unreadCount, onMarkAllRead, onOpen, onMarkRead, onDelete,
+  deviceNotifPermission, deviceNotifEnabled, onEnableDeviceNotifications,
+}) {
+  const alertsActive = deviceNotifPermission === 'granted' && deviceNotifEnabled
   return (
     <div className="stack-page">
       <div className="page-heading">
         <div><span className="eyebrow">ACTIVITY</span><h1>Notifications</h1><p>{unreadCount} unread</p></div>
-        {unreadCount > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={onMarkAllRead}><CheckCheck size={15} /> Mark all read</button>}
+        <div className="notif-heading-actions">
+          {deviceNotifPermission !== 'unsupported' && !alertsActive && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onEnableDeviceNotifications}>
+              <Bell size={15} /> Enable device alerts
+            </button>
+          )}
+          {alertsActive && (
+            <span className="notif-active-pill"><Check size={13} /> Device alerts on</span>
+          )}
+          {unreadCount > 0 && <button type="button" className="btn btn-secondary btn-sm" onClick={onMarkAllRead}><CheckCheck size={15} /> Mark all read</button>}
+        </div>
       </div>
+      {deviceNotifPermission === 'default' && (
+        <div className="card device-notif-banner">
+          <div>
+            <strong>Get real-time device alerts</strong>
+            <small>Receive instant notifications for likes, comments, messages, friend requests, and calls.</small>
+          </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={onEnableDeviceNotifications}>
+            <Bell size={14} /> Allow notifications
+          </button>
+        </div>
+      )}
+      {deviceNotifPermission === 'denied' && (
+        <div className="alert alert-error">
+          <BellOff size={16} />
+          <span>Device notifications are blocked in your browser settings. Enable them for this site to get alerts.</span>
+        </div>
+      )}
       <div className="card notif-list">
         {notifications.map((n) => {
           const meta = notificationMeta(n)
@@ -3685,7 +3818,13 @@ const GLOBAL_THEMES = [
   { id: 'amber', lightName: 'Amber', darkName: 'Solar', lightColor: '#d97706', darkColor: '#fbbf24' },
 ]
 
-function SettingsView({ user, profile, blocks, profileMap, theme, themeMode = 'system', setThemeMode, setTheme, accentTheme = 'violet', setAccentTheme, onUnblock, onReload, onNavigate, onFlash }) {
+function SettingsView({
+  user, profile, blocks, profileMap, theme, themeMode = 'system', setThemeMode, setTheme,
+  accentTheme = 'violet', setAccentTheme,
+  deviceNotifPermission = 'default', deviceNotifEnabled = true,
+  onEnableDeviceNotifications, onToggleDeviceNotifications,
+  onUnblock, onReload, onNavigate, onFlash,
+}) {
   const [isPrivate, setIsPrivate] = useState(Boolean(profile?.isPrivate))
   const [messagePrivacy, setMessagePrivacy] = useState(profile?.messagePrivacy || 'friends')
   const [showActivity, setShowActivity] = useState(profile?.showActivity !== false)
@@ -3777,6 +3916,55 @@ function SettingsView({ user, profile, blocks, profileMap, theme, themeMode = 's
               </button>
             )
           })}
+        </div>
+      </section>
+
+      <section className="card settings-card stacked-form">
+        <div className="setting-card-head">
+          <h2>Device Notifications</h2>
+          <span className={`notif-state-badge${deviceNotifPermission === 'granted' && deviceNotifEnabled ? ' is-on' : deviceNotifPermission === 'denied' ? ' is-blocked' : ''}`}>
+            {deviceNotifPermission === 'unsupported'
+              ? 'Unsupported'
+              : deviceNotifPermission === 'denied'
+                ? 'Blocked'
+                : deviceNotifPermission === 'granted' && deviceNotifEnabled
+                  ? 'Active'
+                  : 'Off'}
+          </span>
+        </div>
+        <label className="setting-row">
+          <div>
+            <strong>All device alerts</strong>
+            <small>Likes, comments, messages, friend requests, follows, and incoming or missed calls.</small>
+          </div>
+          <input
+            type="checkbox"
+            checked={deviceNotifPermission === 'granted' && deviceNotifEnabled}
+            disabled={deviceNotifPermission === 'unsupported' || deviceNotifPermission === 'denied'}
+            onChange={(e) => onToggleDeviceNotifications?.(e.target.checked)}
+          />
+        </label>
+        <div className="notif-settings-actions">
+          {deviceNotifPermission !== 'granted' && deviceNotifPermission !== 'unsupported' && (
+            <button type="button" className="btn btn-primary btn-sm" onClick={onEnableDeviceNotifications}>
+              <Bell size={15} /> Allow device notifications
+            </button>
+          )}
+          {deviceNotifPermission === 'granted' && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={async () => {
+                const ok = await sendTestDeviceNotification()
+                onFlash(ok ? 'Test notification sent!' : 'Could not display notification. Check system Do Not Disturb.', ok ? 'success' : 'error')
+              }}
+            >
+              <Bell size={15} /> Send test notification
+            </button>
+          )}
+          {deviceNotifPermission === 'denied' && (
+            <small className="muted-note">Blocked by browser — click the lock/settings icon in your address bar to allow notifications.</small>
+          )}
         </div>
       </section>
 
