@@ -70,7 +70,15 @@ public class DocumentPolicy {
         if (part.length == 4 && "posts".equals(part[0]) && List.of("comments", "reactions").contains(part[2])) return true;
         if (part.length == 6 && "posts".equals(part[0]) && "comments".equals(part[2]) && "reactions".equals(part[4])) return true;
         if (part.length == 2 && "friendRequests".equals(part[0])) return participant(data, uid, "requesterId", "addresseeId");
-        if (part.length == 2 && "follows".equals(part[0])) return participant(data, uid, "followerId", "followingId") || "accepted".equals(value(data, "status"));
+        if (part.length == 2 && "follows".equals(part[0])) {
+            if (participant(data, uid, "followerId", "followingId")) return true;
+            if (!"accepted".equals(value(data, "status"))) return false;
+            String ownerId = value(data, "followingId");
+            String followerId = value(data, "followerId");
+            if (isBlockedBetween(uid, ownerId) || isBlockedBetween(uid, followerId)) return false;
+            return (!isProfilePrivate(ownerId) || isAcceptedFollower(uid, ownerId))
+                    && (!isProfilePrivate(followerId) || isAcceptedFollower(uid, followerId));
+        }
         if (part.length == 2 && "blocks".equals(part[0])) return owns(data, "blockerId", uid);
         if (part.length == 2 && "conversations".equals(part[0])) return containsUser(data.get("userIds"), uid);
         if (part.length >= 4 && "conversations".equals(part[0]) && List.of("messages", "signals").contains(part[2])) return isConversationMember(uid, part[1]);
@@ -138,7 +146,7 @@ public class DocumentPolicy {
                 String expectedId = pairId(first, second);
                 return part[1].equals(expectedId)
                         && !isBlockedBetween(first, second)
-                        && acceptedFriendPair(expectedId, list);
+                        && (acceptedFriendPair(expectedId, list) || areMutualFollowers(first, second));
             }
             // Existing conversation membership is strictly immutable.
             return false;
@@ -185,7 +193,7 @@ public class DocumentPolicy {
         if (isBlockedBetween(uid, ownerId)) return false;
         String visibility = value(data, "visibility");
         if ("private".equals(visibility)) return false;
-        if ("friends".equals(visibility)) return areFriends(uid, ownerId);
+        if ("friends".equals(visibility)) return areFriends(uid, ownerId) || isAcceptedFollower(uid, ownerId);
         return true;
     }
 
@@ -304,7 +312,21 @@ public class DocumentPolicy {
         return "accepted".equals(value(parseData(rows.get(0).get("data")), "status"));
     }
 
-    private boolean isProfilePrivate(String uid) {
+    public boolean isAcceptedFollower(String followerId, String followingId) {
+        if (followerId == null || followingId == null || followerId.isBlank() || followingId.isBlank()) return false;
+        if (followerId.equals(followingId)) return true;
+        List<Map<String, Object>> rows = turso.query(
+                "SELECT data FROM social_documents WHERE path = ? LIMIT 1",
+                "follows/" + followerId + "__" + followingId);
+        if (rows.isEmpty()) return false;
+        return "accepted".equals(value(parseData(rows.get(0).get("data")), "status"));
+    }
+
+    public boolean areMutualFollowers(String uidA, String uidB) {
+        return isAcceptedFollower(uidA, uidB) && isAcceptedFollower(uidB, uidA);
+    }
+
+    public boolean isProfilePrivate(String uid) {
         List<Map<String, Object>> rows = turso.query("SELECT data FROM social_documents WHERE path = ? LIMIT 1", "profiles/" + uid);
         if (rows.isEmpty()) return false;
         return Boolean.TRUE.equals(parseData(rows.get(0).get("data")).get("isPrivate"));

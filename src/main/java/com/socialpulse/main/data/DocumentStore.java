@@ -244,6 +244,51 @@ public class DocumentStore {
         return new Document(safePath, docId, data);
     }
 
+    public Map<String, Object> getFollowStats(String targetUserId, AuthService.User viewer) {
+        String target = targetUserId == null ? "" : targetUserId.trim();
+        if (target.isBlank()) throw new DocumentException(400, "Missing userId.");
+
+        boolean isSelf = viewer.uid().equals(target);
+        boolean isPrivate = policy.isProfilePrivate(target);
+        boolean blocked = !isSelf && policy.isBlockedBetween(viewer.uid(), target);
+
+        List<Map<String, Object>> followerRows = turso.query(
+                "SELECT json_extract(data, '$.followerId') AS uid, json_extract(data, '$.status') AS status FROM social_documents WHERE collection_path = 'follows' AND json_extract(data, '$.followingId') = ?",
+                target);
+        List<Map<String, Object>> followingRows = turso.query(
+                "SELECT json_extract(data, '$.followingId') AS uid, json_extract(data, '$.status') AS status FROM social_documents WHERE collection_path = 'follows' AND json_extract(data, '$.followerId') = ?",
+                target);
+
+        List<String> followerIds = new ArrayList<>();
+        String viewerStatus = "none";
+        for (Map<String, Object> row : followerRows) {
+            String uid = row.get("uid") == null ? "" : row.get("uid").toString();
+            String status = row.get("status") == null ? "" : row.get("status").toString();
+            if ("accepted".equals(status) && !uid.isBlank()) followerIds.add(uid);
+            if (viewer.uid().equals(uid)) viewerStatus = status.isBlank() ? "none" : status;
+        }
+        List<String> followingIds = new ArrayList<>();
+        for (Map<String, Object> row : followingRows) {
+            String uid = row.get("uid") == null ? "" : row.get("uid").toString();
+            String status = row.get("status") == null ? "" : row.get("status").toString();
+            if ("accepted".equals(status) && !uid.isBlank()) followingIds.add(uid);
+        }
+
+        boolean followsViewer = !isSelf && policy.isAcceptedFollower(target, viewer.uid());
+        boolean canViewLists = !blocked && (isSelf || !isPrivate || "accepted".equals(viewerStatus));
+
+        return Map.of(
+                "userId", target,
+                "isPrivate", isPrivate,
+                "followersCount", followerIds.size(),
+                "followingCount", followingIds.size(),
+                "viewerStatus", viewerStatus,
+                "followsViewer", followsViewer,
+                "canViewLists", canViewLists,
+                "followers", canViewLists ? followerIds : List.of(),
+                "following", canViewLists ? followingIds : List.of());
+    }
+
     public boolean isUsernameTaken(String usernameKey, String excludeUid) {
         if (usernameKey == null || usernameKey.isBlank()) return false;
         String normalized = usernameKey.trim().toLowerCase();

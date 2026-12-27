@@ -2962,3 +2962,104 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .call-mini-icon-btn.is-muted {
   background: #e13c4f;
 }
+
+/* Instagram-style Follow List Modal & Private Account Lock Card */
+.member-stats {
+  margin: 12px 0 10px;
+}
+.member-stats > div {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+}
+.member-stats > div strong,
+.member-stats > button strong {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.15;
+}
+.member-stats > div span,
+.member-stats > button span {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.follow-list-modal {
+  max-width: 420px;
+  padding: 18px;
+  display: grid;
+  gap: 12px;
+  max-height: min(560px, 84dvh);
+}
+.follow-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.follow-list-head h3 {
+  font-size: 16px;
+  margin: 0;
+}
+.follow-list-scroll {
+  display: grid;
+  gap: 8px;
+  overflow-y: auto;
+  max-height: 60dvh;
+  padding-right: 2px;
+}
+.follow-list-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.follow-list-copy {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  display: grid;
+}
+.follow-list-copy strong,
+.follow-list-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.follow-list-copy small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.follow-lock-card {
+  padding: 28px 20px;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.follow-lock-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  margin-bottom: 4px;
+}
+.follow-lock-card h4 {
+  font-size: 16.5px;
+  margin: 0;
+}
+.follow-lock-card p {
+  margin: 0;
+  max-width: 300px;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}

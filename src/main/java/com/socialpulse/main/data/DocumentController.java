@@ -106,6 +106,15 @@ public class DocumentController {
         return Map.of("count", store.count(collectionPath, user));
     }
 
+    @GetMapping("/follow-stats")
+    public Map<String, Object> followStats(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam String userId) {
+        AuthService.User user = auth.currentUser(authorization);
+        checkRateLimit(user.uid(), "read", 240);
+        return store.getFollowStats(userId, user);
+    }
+
     @GetMapping("/username-available")
     public Map<String, Object> usernameAvailable(
             @RequestHeader(value = "Authorization", required = false) String authorization,
