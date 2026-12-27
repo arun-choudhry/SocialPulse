@@ -13,6 +13,11 @@
           "source": "/",
           "destination": "https://mysocialpulse.web.app/",
           "type": 301
+        },
+        {
+          "source": "/:path*",
+          "destination": "https://mysocialpulse.web.app/:path",
+          "type": 301
         }
       ],
       "rewrites": [
@@ -34,6 +39,11 @@
         {
           "source": "/",
           "destination": "https://mysocialpulse.web.app/",
+          "type": 301
+        },
+        {
+          "source": "/:path*",
+          "destination": "https://mysocialpulse.web.app/:path",
           "type": 301
         }
       ],
