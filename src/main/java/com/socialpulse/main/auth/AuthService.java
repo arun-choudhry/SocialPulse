@@ -32,6 +32,7 @@ public class AuthService {
     private static final long VERIFY_TTL_MS = 24L * 60 * 60 * 1000;
     private static final long SESSION_CLEANUP_INTERVAL_MS = 10L * 60 * 1000;
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$");
+    private static final Pattern USERNAME = Pattern.compile("^[a-z0-9_]{3,28}$");
 
     private final SecureRandom random = new SecureRandom();
     private final AtomicLong lastSessionCleanup = new AtomicLong(0);
@@ -82,7 +83,37 @@ public class AuthService {
         return user != null && isAdminEmail(user.email());
     }
 
+    public Map<String, Object> checkUsernameAvailability(String usernameInput) {
+        requireDatabase();
+        String normalized = normalizeUsername(usernameInput);
+        if (!USERNAME.matcher(normalized).matches()) {
+            return Map.of(
+                    "available", false,
+                    "normalized", normalized,
+                    "reason", "Use 3–28 lowercase letters, numbers, or underscores.");
+        }
+        boolean taken = isUsernameTaken(normalized);
+        return Map.of(
+                "available", !taken,
+                "normalized", normalized,
+                "reason", taken
+                        ? "@" + normalized + " is already taken. Try another one."
+                        : "@" + normalized + " is available.");
+    }
+
+    public boolean isUsernameTaken(String normalizedUsername) {
+        if (normalizedUsername == null || normalizedUsername.isBlank()) return false;
+        String key = normalizeUsername(normalizedUsername);
+        return !turso.query(
+                "SELECT doc_id FROM social_documents WHERE collection_path = 'profiles' AND LOWER(COALESCE(json_extract(data, '$.usernameKey'), json_extract(data, '$.username'))) = ? LIMIT 1",
+                key).isEmpty();
+    }
+
     public AuthResult register(String emailInput, String password, String displayNameInput, boolean rememberMe, String consentVersion) {
+        return register(emailInput, password, displayNameInput, null, rememberMe, consentVersion);
+    }
+
+    public AuthResult register(String emailInput, String password, String displayNameInput, String usernameInput, boolean rememberMe, String consentVersion) {
         requireDatabase();
         String email = normalizeEmail(emailInput);
         String displayName = normalizeName(displayNameInput);
@@ -90,6 +121,15 @@ public class AuthService {
         validatePassword(password);
         if (displayName.length() < 2 || displayName.length() > 80) {
             throw new AuthException(400, "Enter a display name between 2 and 80 characters.");
+        }
+        if (usernameInput != null && !usernameInput.isBlank()) {
+            String username = normalizeUsername(usernameInput);
+            if (!USERNAME.matcher(username).matches()) {
+                throw new AuthException(400, "Username must be 3–28 lowercase letters, numbers, or underscores.");
+            }
+            if (isUsernameTaken(username)) {
+                throw new AuthException(409, "Username @" + username + " is already taken. Choose another one.");
+            }
         }
         if (!turso.query("SELECT id FROM users WHERE email = ? LIMIT 1", email).isEmpty()) {
             throw new AuthException(409, "An account already uses this email. Sign in instead.");
@@ -370,6 +410,10 @@ public class AuthService {
     }
 
     public static String normalizeEmail(String value) { return value == null ? "" : value.trim().toLowerCase(Locale.ROOT); }
+    public static String normalizeUsername(String value) {
+        if (value == null) return "";
+        return value.trim().toLowerCase(Locale.ROOT).replaceFirst("^@+", "");
+    }
     private static String normalizeName(String value) { return value == null ? "" : value.strip().replaceAll("\\s+", " "); }
     private static String text(Object value) { return value == null ? "" : value.toString(); }
     private static long number(Object value) { try { return value == null ? 0L : Long.parseLong(String.valueOf(value)); } catch (Exception ignored) { return 0L; } }

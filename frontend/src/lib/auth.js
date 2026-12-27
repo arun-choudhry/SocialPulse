@@ -52,6 +52,10 @@ export function onAuthStateChanged(_auth, callback) {
   return () => listeners.delete(callback)
 }
 
+export async function checkUsernameAvailability(username) {
+  return apiRequest(`/api/auth/username-available?username=${encodeURIComponent(username || '')}`)
+}
+
 export async function createUserWithEmailAndPassword(_auth, email, password, displayName, options = {}) {
   const result = await apiRequest('/api/auth/register', {
     method: 'POST',
@@ -59,6 +63,7 @@ export async function createUserWithEmailAndPassword(_auth, email, password, dis
       email,
       password,
       displayName,
+      ...(options.username ? { username: options.username } : {}),
       rememberMe: options.rememberMe !== false,
       consentVersion: options.consentVersion || '2026-12',
     },

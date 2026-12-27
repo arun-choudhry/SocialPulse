@@ -248,7 +248,7 @@ public class DocumentStore {
         if (usernameKey == null || usernameKey.isBlank()) return false;
         String normalized = usernameKey.trim().toLowerCase();
         List<Map<String, Object>> rows = turso.query(
-                "SELECT doc_id FROM social_documents WHERE collection_path = 'profiles' AND json_extract(data, '$.usernameKey') = ? AND doc_id <> ? LIMIT 1",
+                "SELECT doc_id FROM social_documents WHERE collection_path = 'profiles' AND LOWER(COALESCE(json_extract(data, '$.usernameKey'), json_extract(data, '$.username'))) = ? AND doc_id <> ? LIMIT 1",
                 normalized, excludeUid == null ? "" : excludeUid);
         return !rows.isEmpty();
     }

@@ -90,6 +90,25 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .hero-logo-mark { box-shadow: 0 18px 44px rgba(109, 74, 255, 0.38), 0 0 0 8px var(--accent-soft); transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
 .hero-logo-mark:hover { transform: translate3d(0, -2px, 0) scale(1.04); }
 .field-hint { font-size: 11.5px; color: var(--muted); font-weight: 400; margin-top: 2px; }
+.field-status { font-size: 12px; font-weight: 600; margin-top: 2px; }
+.field-status-available { color: var(--success); }
+.field-status-taken, .field-status-invalid { color: var(--danger); }
+.field-status-checking { color: var(--muted); }
+.field-status-icon.ok { color: var(--success); flex: none; }
+.field-status-icon.err { color: var(--danger); flex: none; }
+.field-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  animation: spin 0.7s linear infinite;
+  flex: none;
+}
+.input-wrap.is-valid { border-color: var(--success); }
+.input-wrap.is-valid:focus-within { border-color: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+.input-wrap.is-invalid { border-color: var(--danger); }
+.input-wrap.is-invalid:focus-within { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid transparent; border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 600; transition: all 0.15s ease; }
 .btn-sm { padding: 7px 12px; font-size: 13px; border-radius: 8px; }

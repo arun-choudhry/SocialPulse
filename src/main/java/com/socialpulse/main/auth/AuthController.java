@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
@@ -23,11 +24,17 @@ public class AuthController {
 
     public AuthController(AuthService auth) { this.auth = auth; }
 
+    @GetMapping("/username-available")
+    public Map<String, Object> usernameAvailable(@RequestParam String username, HttpServletRequest httpRequest) {
+        applyRateLimit("username:ip:" + clientKey(httpRequest), 60);
+        return auth.checkUsernameAvailability(username);
+    }
+
     @PostMapping("/register")
     public ResponseEntity<?> register(@RequestBody RegisterRequest request, HttpServletRequest httpRequest) {
         applyRateLimit("register:ip:" + clientKey(httpRequest), 12);
         AuthService.AuthResult result = auth.register(
-                request.email(), request.password(), request.displayName(),
+                request.email(), request.password(), request.displayName(), request.username(),
                 !Boolean.FALSE.equals(request.rememberMe()), request.consentVersion());
         return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
@@ -121,7 +128,7 @@ public class AuthController {
         if (attempts.size() > 10_000) attempts.entrySet().removeIf(entry -> now - entry.getValue().startedAt() > 120_000);
     }
 
-    public record RegisterRequest(String email, String password, String displayName, Boolean rememberMe, String consentVersion) { }
+    public record RegisterRequest(String email, String password, String displayName, String username, Boolean rememberMe, String consentVersion) { }
     public record LoginRequest(String email, String password, Boolean rememberMe) { }
     public record ProfileRequest(String displayName) { }
     public record EmailRequest(String email) { }

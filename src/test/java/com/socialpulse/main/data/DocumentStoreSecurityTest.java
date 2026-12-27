@@ -46,7 +46,7 @@ class DocumentStoreSecurityTest {
         TursoClient duplicateTurso = new TursoClient(new ObjectMapper(), "https://example.turso.io", "test-token") {
             @Override
             public List<Map<String, Object>> query(String sql, Object... args) {
-                if (sql.contains("json_extract(data, '$.usernameKey') = ?")) {
+                if (sql.contains("collection_path = 'profiles'") && sql.contains("usernameKey")) {
                     return List.of(Map.of("doc_id", "bob"));
                 }
                 return List.of();

@@ -47,9 +47,48 @@ class AuthServiceTest {
         assertTrue(turso.deletedSessions);
     }
 
+    @Test
+    void validatesUsernameAvailabilityAgainstExistingProfiles() {
+        ExistingUsernameTurso turso = new ExistingUsernameTurso("aarav_m");
+        AuditLogService audit = new AuditLogService(turso, new ObjectMapper());
+        AuthService service = new AuthService(turso, audit, "", false);
+
+        Map<String, Object> taken = service.checkUsernameAvailability("@Aarav_M");
+        assertEquals(false, taken.get("available"));
+        assertEquals("aarav_m", taken.get("normalized"));
+
+        Map<String, Object> free = service.checkUsernameAvailability("new_member_26");
+        assertEquals(true, free.get("available"));
+        assertEquals("new_member_26", free.get("normalized"));
+
+        Map<String, Object> invalid = service.checkUsernameAvailability("a!");
+        assertEquals(false, invalid.get("available"));
+
+        AuthService.AuthException dupEx = assertThrows(
+                AuthService.AuthException.class,
+                () -> service.register("new@example.com", "StrongPass#2026", "New User", "aarav_m", true, "2026-12"));
+        assertEquals(409, dupEx.status());
+
+        AuthService.AuthException badEx = assertThrows(
+                AuthService.AuthException.class,
+                () -> service.register("new@example.com", "StrongPass#2026", "New User", "x", true, "2026-12"));
+        assertEquals(400, badEx.status());
+    }
+
     static class NoopTurso extends TursoClient {
         NoopTurso() { super(new ObjectMapper(), "https://example.turso.io", "test-token"); }
         @Override public List<Map<String, Object>> query(String sql, Object... args) { return List.of(); }
+    }
+
+    static class ExistingUsernameTurso extends TursoClient {
+        private final String existing;
+        ExistingUsernameTurso(String existing) { super(new ObjectMapper(), "https://example.turso.io", "test-token"); this.existing = existing; }
+        @Override public List<Map<String, Object>> query(String sql, Object... args) {
+            if (sql.contains("collection_path = 'profiles'") && args.length > 0 && existing.equals(String.valueOf(args[0]))) {
+                return List.of(Map.of("doc_id", "u-existing"));
+            }
+            return List.of();
+        }
     }
 
     static class SuspendedUserTurso extends TursoClient {

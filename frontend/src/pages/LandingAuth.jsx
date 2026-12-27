@@ -1,14 +1,14 @@
 import React, { useEffect, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, AtSign, Check, Eye, EyeOff, Film, LockKeyhole, Mail,
+  AlertCircle, ArrowLeft, ArrowRight, AtSign, Check, CheckCircle2, Eye, EyeOff, Film, LockKeyhole, Mail,
   MessageCircle, ShieldCheck, Sparkles, User, Users,
 } from 'lucide-react'
 import {
-  confirmPasswordReset, createUserWithEmailAndPassword, sendPasswordResetEmail,
+  checkUsernameAvailability, confirmPasswordReset, createUserWithEmailAndPassword, sendPasswordResetEmail,
   signInWithEmailAndPassword, verifyEmailToken,
 } from '../lib/auth'
 import { apiRequest } from '../lib/api'
-import { collection, db, doc, getDocs, limit, query, serverTimestamp, setDoc, where } from '../lib/documentDb'
+import { db, doc, serverTimestamp, setDoc } from '../lib/documentDb'
 import { friendlyError, isStrongPassword, normalizeDisplayName } from '../lib/utils'
 import { Brand, BrandLogoMark } from '../components/UI'
 
@@ -89,6 +89,7 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
 
   const [name, setName] = useState('')
   const [username, setUsername] = useState('')
+  const [usernameStatus, setUsernameStatus] = useState({ state: 'idle', message: '' })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -99,6 +100,39 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
   const [feedback, setFeedback] = useState(null)
 
   useEffect(() => { apiRequest('/api/auth/health').catch(() => {}) }, [])
+
+  // Live DB username availability check while registering.
+  useEffect(() => {
+    if (mode !== 'register') return undefined
+    const cleaned = username.trim().toLowerCase().replace(/^@+/, '')
+    if (!cleaned) {
+      setUsernameStatus({ state: 'idle', message: '' })
+      return undefined
+    }
+    if (!/^[a-z0-9_]{3,28}$/.test(cleaned)) {
+      setUsernameStatus({ state: 'invalid', message: 'Use 3–28 lowercase letters, numbers, or underscores.' })
+      return undefined
+    }
+    let cancelled = false
+    setUsernameStatus({ state: 'checking', message: `Checking @${cleaned}…` })
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await checkUsernameAvailability(cleaned)
+        if (cancelled) return
+        if (res?.available) {
+          setUsernameStatus({ state: 'available', message: res.reason || `@${cleaned} is available.` })
+        } else {
+          setUsernameStatus({ state: 'taken', message: res?.reason || `@${cleaned} is already taken.` })
+        }
+      } catch {
+        if (!cancelled) setUsernameStatus({ state: 'idle', message: '' })
+      }
+    }, 280)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [mode, username])
 
   const strength = (() => {
     let score = 0
@@ -121,19 +155,22 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
         if (!/^[a-z0-9_]{3,28}$/.test(cleanedUsername)) {
           throw new Error('Username must be 3–28 characters using lowercase letters, numbers, or underscores.')
         }
+        const avail = await checkUsernameAvailability(cleanedUsername)
+        if (!avail?.available) {
+          const msg = avail?.reason || `@${cleanedUsername} is already taken. Choose another one.`
+          setUsernameStatus({ state: 'taken', message: msg })
+          throw new Error(msg)
+        }
         if (!isStrongPassword(password)) throw new Error('Use 10–128 characters with uppercase, lowercase, a number, and a symbol.')
         if (!consent) throw new Error('Please agree to the Terms and Privacy Policy to create your account.')
-        const result = await createUserWithEmailAndPassword({}, normalizedEmail, password, cleanedName, { rememberMe, consentVersion: '2026-12' })
-        let finalUsername = cleanedUsername
-        try {
-          const existing = await getDocs(query(collection(db, 'profiles'), where('usernameKey', '==', cleanedUsername), limit(1)))
-          if (existing.docs.some((d) => d.id !== result.user.uid)) {
-            finalUsername = `${cleanedUsername.slice(0, 22)}_${result.user.uid.slice(0, 5).toLowerCase()}`
-          }
-        } catch { /* fallback silently if lookup fails */ }
+        const result = await createUserWithEmailAndPassword({}, normalizedEmail, password, cleanedName, {
+          username: cleanedUsername,
+          rememberMe,
+          consentVersion: '2026-12',
+        })
         await setDoc(doc(db, 'profiles', result.user.uid), {
           uid: result.user.uid, displayName: cleanedName, displayNameKey: cleanedName.toLowerCase(),
-          username: finalUsername, usernameKey: finalUsername.toLowerCase(), bio: '', headline: '', location: '', website: '', statusText: '',
+          username: cleanedUsername, usernameKey: cleanedUsername, bio: '', headline: '', location: '', website: '', statusText: '',
           isPrivate: false, messagePrivacy: 'friends', showActivity: true,
           createdAt: serverTimestamp(),
         })
@@ -207,7 +244,7 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
                 </label>
                 <label className="field">
                   <span>Username</span>
-                  <div className="input-wrap">
+                  <div className={`input-wrap${usernameStatus.state === 'available' ? ' is-valid' : usernameStatus.state === 'taken' || usernameStatus.state === 'invalid' ? ' is-invalid' : ''}`}>
                     <AtSign size={16} />
                     <input
                       autoComplete="username"
@@ -221,9 +258,19 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
                       value={username}
                       onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9_]/g, '').slice(0, 28))}
                       placeholder="aarav_mehta"
+                      aria-invalid={usernameStatus.state === 'taken' || usernameStatus.state === 'invalid'}
                     />
+                    {usernameStatus.state === 'checking' && <span className="field-spinner" aria-label="Checking username" />}
+                    {usernameStatus.state === 'available' && <CheckCircle2 size={16} className="field-status-icon ok" aria-hidden="true" />}
+                    {(usernameStatus.state === 'taken' || usernameStatus.state === 'invalid') && <AlertCircle size={16} className="field-status-icon err" aria-hidden="true" />}
                   </div>
-                  <small className="field-hint">3–28 characters · lowercase letters, numbers, underscores</small>
+                  {usernameStatus.state === 'idle' ? (
+                    <small className="field-hint">3–28 characters · lowercase letters, numbers, underscores</small>
+                  ) : (
+                    <small className={`field-status field-status-${usernameStatus.state}`} role="status" aria-live="polite">
+                      {usernameStatus.message}
+                    </small>
+                  )}
                 </label>
               </>
             )}
@@ -296,7 +343,11 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
 
             {feedback && <div className={`alert alert-${feedback.type}`} role="alert">{feedback.text}</div>}
 
-            <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={busy}>
+            <button
+              type="submit"
+              className="btn btn-primary btn-block btn-lg"
+              disabled={busy || (mode === 'register' && (usernameStatus.state === 'taken' || usernameStatus.state === 'invalid' || usernameStatus.state === 'checking'))}
+            >
               {busy ? <><span className="btn-spinner" /> Please wait…</> : <>{copy.cta} <ArrowRight size={16} /></>}
             </button>
 
