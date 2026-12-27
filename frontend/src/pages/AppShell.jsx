@@ -61,7 +61,6 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const [loadingMorePosts, setLoadingMorePosts] = useState(false)
   const [commentLoading, setCommentLoading] = useState({})
   const [friendRequests, setFriendRequests] = useState([])
-  const [follows, setFollows] = useState([])
   const [blocks, setBlocks] = useState([])
   const [conversations, setConversations] = useState([])
   const [savedIds, setSavedIds] = useState([])
@@ -122,9 +121,6 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const acceptedFriends = useMemo(() => friendRequests.filter((row) => row.status === 'accepted').map((row) => row.requesterId === user.uid ? row.addresseeId : row.requesterId), [friendRequests, user.uid])
   const inboundRequests = useMemo(() => friendRequests.filter((row) => row.status === 'pending' && row.addresseeId === user.uid), [friendRequests, user.uid])
   const outboundRequests = useMemo(() => friendRequests.filter((row) => row.status === 'pending' && row.requesterId === user.uid), [friendRequests, user.uid])
-  const myFollows = useMemo(() => follows.filter((f) => f.followerId === user.uid), [follows, user.uid])
-  const myFollowers = useMemo(() => follows.filter((f) => f.followingId === user.uid && f.status === 'accepted'), [follows, user.uid])
-  const inboundFollowRequests = useMemo(() => follows.filter((f) => f.followingId === user.uid && f.status === 'pending'), [follows, user.uid])
   const suggestedPeople = useMemo(() => profiles.filter((item) => item.id !== user.uid && !blockedIds.has(item.id) && !acceptedFriends.includes(item.id) && !inboundRequests.some((r) => r.requesterId === item.id) && !outboundRequests.some((r) => r.addresseeId === item.id)), [profiles, user.uid, blockedIds, acceptedFriends, inboundRequests, outboundRequests])
   const totalUnreadMessages = useMemo(() => Object.values(unreadByConv).reduce((sum, n) => sum + n, 0), [unreadByConv])
 
@@ -343,14 +339,12 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
       // Phase 2 — hydrate secondary views & notifications in the background (non-blocking).
       Promise.all([
         getDocs(query(collection(db, 'posts'), where('userId', '==', user.uid), orderBy('createdAt', 'desc'), limit(100))).catch(() => ({ docs: [] })),
-        getDocs(query(collection(db, 'follows'), limit(300))).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, 'blocks'), limit(200))).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, 'profiles', user.uid, 'savedPosts'), orderBy('savedAt', 'desc'), limit(200))).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, 'posts'), where('mediaType', '==', 'video'), limit(50))).catch(() => ({ docs: [] })),
         loadNotifications(),
-      ]).then(async ([ownPostSnapshot, followSnap, blockSnap, savedSnapshot, reelSnapshot]) => {
+      ]).then(async ([ownPostSnapshot, blockSnap, savedSnapshot, reelSnapshot]) => {
         setMyPosts(ownPostSnapshot.docs.map((s) => ({ id: s.id, ...s.data(), author: myProfile })))
-        setFollows(followSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
         setBlocks(blockSnap.docs.map((s) => ({ id: s.id, ...s.data() })))
         setSavedIds(savedSnapshot.docs.map((s) => s.id))
         const reelDocs = reelSnapshot.docs.map((s) => ({ id: s.id, ...s.data() }))
@@ -996,9 +990,14 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const acceptFriend = async (request) => {
     const prev = friendRequests
     setFriendRequests((rows) => rows.map((r) => r.id === request.id ? { ...r, status: 'accepted' } : r))
-    onFlash('You are friends now!')
+    onFlash('You are now friends & following each other!')
     try {
       await updateDoc(doc(db, 'friendRequests', request.id), { status: 'accepted' })
+      // Keep mutual follow rows in sync so friends === followers everywhere.
+      const otherId = request.requesterId === user.uid ? request.addresseeId : request.requesterId
+      setDoc(doc(db, 'follows', `${user.uid}__${otherId}`), {
+        followerId: user.uid, followingId: otherId, status: 'accepted', createdAt: serverTimestamp(),
+      }).catch(() => {})
       pushNotification(request.requesterId, 'friend_accepted', `${nameOf(profile)} accepted your friend request`, '', 'user', user.uid)
     } catch (error) {
       setFriendRequests(prev)
@@ -1013,58 +1012,6 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
       await deleteDoc(doc(db, 'friendRequests', request.id))
     } catch (error) {
       setFriendRequests(prev)
-      onFlash(friendlyError(error), 'error')
-    }
-  }
-
-  const toggleFollow = async (targetProfile) => {
-    const id = `${user.uid}__${targetProfile.id}`
-    const existing = myFollows.find((f) => f.followingId === targetProfile.id)
-    const prev = follows
-    if (existing) {
-      setFollows((rows) => rows.filter((f) => f.id !== id))
-      onFlash(`Unfollowed ${nameOf(targetProfile)}.`)
-      try {
-        await deleteDoc(doc(db, 'follows', id))
-      } catch (error) {
-        setFollows(prev)
-        onFlash(friendlyError(error), 'error')
-      }
-      return
-    }
-    const status = targetProfile.isPrivate ? 'pending' : 'accepted'
-    const optimistic = { id, followerId: user.uid, followingId: targetProfile.id, status, createdAt: Timestamp.now() }
-    setFollows((rows) => [...rows.filter((f) => f.id !== id), optimistic])
-    onFlash(status === 'pending' ? 'Follow request sent.' : `Following ${nameOf(targetProfile)}.`)
-    try {
-      await setDoc(doc(db, 'follows', id), { followerId: user.uid, followingId: targetProfile.id, status, createdAt: serverTimestamp() })
-      pushNotification(targetProfile.id, status === 'pending' ? 'follow_request' : 'follow',
-        status === 'pending' ? `${nameOf(profile)} requested to follow you` : `${nameOf(profile)} started following you`, '', 'user', user.uid)
-    } catch (error) {
-      setFollows(prev)
-      onFlash(friendlyError(error), 'error')
-    }
-  }
-
-  const approveFollow = async (followRow) => {
-    const prev = follows
-    setFollows((rows) => rows.map((f) => f.id === followRow.id ? { ...f, status: 'accepted' } : f))
-    onFlash('Follow request approved.')
-    try {
-      await updateDoc(doc(db, 'follows', followRow.id), { status: 'accepted' })
-    } catch (error) {
-      setFollows(prev)
-      onFlash(friendlyError(error), 'error')
-    }
-  }
-
-  const rejectFollow = async (followRow) => {
-    const prev = follows
-    setFollows((rows) => rows.filter((f) => f.id !== followRow.id))
-    try {
-      await deleteDoc(doc(db, 'follows', followRow.id))
-    } catch (error) {
-      setFollows(prev)
       onFlash(friendlyError(error), 'error')
     }
   }
@@ -1551,7 +1498,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const navItems = [
     { path: '/feed', key: 'Feed', label: 'Feed', icon: Home },
     { path: '/reels', key: 'Reels', label: 'Reels', icon: Film },
-    { path: '/friends', key: 'Friends', label: 'Friends', icon: Users, badge: inboundRequests.length + inboundFollowRequests.length || null },
+    { path: '/friends', key: 'Friends', label: 'Friends', icon: Users, badge: inboundRequests.length || null },
     { path: '/messages', key: 'Messages', label: 'Messages', icon: MessageCircle, badge: totalUnreadMessages || null },
     { path: '/calls', key: 'Calls', label: 'Calls', icon: Phone },
     { path: '/saved', key: 'Saved', label: 'Saved', icon: Bookmark },
@@ -1591,7 +1538,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
               onClick={() => onNavigate('/notifications')}
             >
               <Heart size={21} strokeWidth={2.1} />
-              {(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0 && (
+              {(unreadNotifications + inboundRequests.length) > 0 && (
                 <i className="mobile-pill-dot" />
               )}
             </button>
@@ -1809,15 +1756,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   accepted={acceptedFriends}
                   incoming={inboundRequests}
                   outgoing={outboundRequests}
-                  follows={myFollows}
-                  followers={myFollowers}
-                  followRequests={inboundFollowRequests}
                   onRequest={requestFriend}
                   onAccept={acceptFriend}
                   onDecline={declineFriend}
-                  onFollow={toggleFollow}
-                  onApproveFollow={approveFollow}
-                  onRejectFollow={rejectFollow}
                   onBlock={blockUser}
                   onMessage={openChat}
                   onNavigate={onNavigate}
@@ -1908,10 +1849,10 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   profile={profile}
                   user={user}
                   posts={myPosts}
-                  followersCount={myFollowers.length}
-                  followingCount={myFollows.filter((f) => f.status === 'accepted').length}
+                  followersCount={acceptedFriends.length}
+                  followingCount={acceptedFriends.length}
                   friendsCount={acceptedFriends.length}
-                  hasAlerts={(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0}
+                  hasAlerts={(unreadNotifications + inboundRequests.length) > 0}
                   onOpenSwitcher={() => setSwitcherOpen(true)}
                   onReload={() => loadData(false)}
                   onEditPost={editPost}
@@ -1927,10 +1868,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   targetId={viewingUserId}
                   currentUserId={user.uid}
                   accepted={acceptedFriends}
-                  follows={myFollows}
+                  outgoing={outboundRequests}
                   blocked={blockedIds.has(viewingUserId)}
                   onRequest={requestFriend}
-                  onFollow={toggleFollow}
                   onBlock={blockUser}
                   onUnblock={unblockUser}
                   onMessage={openChat}
@@ -2160,7 +2100,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
         >
           <span className="mobile-pill-icon-wrap">
             <Avatar profile={profile} size="small" />
-            {(unreadNotifications + inboundRequests.length + inboundFollowRequests.length) > 0 && (
+            {(unreadNotifications + inboundRequests.length) > 0 && (
               <i className="mobile-pill-dot" aria-label="New notifications" />
             )}
           </span>
@@ -2630,8 +2570,8 @@ function ReelsView({ reels, onReact, onNavigate }) {
 }
 
 function FriendsView({
-  userId, profiles, searchResults, accepted, incoming, outgoing, follows, followers,
-  followRequests, onRequest, onAccept, onDecline, onFollow, onApproveFollow, onRejectFollow,
+  userId, profiles, searchResults, accepted, incoming, outgoing,
+  onRequest, onAccept, onDecline,
   onBlock, onMessage, onNavigate, search, setSearch, tab: controlledTab, setTab: setControlledTab,
 }) {
   const [localTab, setLocalTab] = useState('Discover')
@@ -2643,11 +2583,17 @@ function FriendsView({
 
   return (
     <div className="stack-page">
-      <div className="page-heading"><div><span className="eyebrow">PEOPLE &amp; CONNECTIONS</span><h1>Friends &amp; Follows</h1><p>{friends.length} friends · {followers.length} followers · {follows.filter((f) => f.status === 'accepted').length} following</p></div></div>
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">PEOPLE &amp; CONNECTIONS</span>
+          <h1>Friends</h1>
+          <p>{friends.length} {friends.length === 1 ? 'friend' : 'friends'} · Friends and followers are unified</p>
+        </div>
+      </div>
       <div className="tabs-bar">
         <button type="button" className={tab === 'Discover' ? 'active' : ''} onClick={() => setTab('Discover')}>Discover</button>
         <button type="button" className={tab === 'Friends' ? 'active' : ''} onClick={() => setTab('Friends')}>Friends ({friends.length})</button>
-        <button type="button" className={tab === 'Requests' ? 'active' : ''} onClick={() => setTab('Requests')}>Requests ({incoming.length + followRequests.length})</button>
+        <button type="button" className={tab === 'Requests' ? 'active' : ''} onClick={() => setTab('Requests')}>Requests ({incoming.length})</button>
       </div>
 
       {tab === 'Discover' && (
@@ -2659,7 +2605,6 @@ function FriendsView({
           <div className="people-grid">
             {discover.map((person) => {
               const pending = outgoing.some((r) => r.addresseeId === person.id)
-              const followRow = follows.find((f) => f.followingId === person.id)
               return (
                 <article className="card person-card" key={person.id}>
                   <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}><Avatar profile={person} size="large" /></button>
@@ -2669,9 +2614,6 @@ function FriendsView({
                   <div className="person-actions">
                     <button type="button" className={`btn btn-sm ${pending ? 'btn-secondary' : 'btn-primary'}`} disabled={pending} onClick={() => onRequest(person.id)}>
                       {pending ? <><Check size={14} /> Requested</> : <><UserPlus size={14} /> Add friend</>}
-                    </button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFollow(person)}>
-                      {followRow ? (followRow.status === 'pending' ? 'Pending' : 'Following') : 'Follow'}
                     </button>
                     <button type="button" className="icon-btn tiny" title="Block user" onClick={() => onBlock(person)}><Ban size={14} /></button>
                   </div>
@@ -2690,7 +2632,7 @@ function FriendsView({
               <article className="card person-card" key={person.id}>
                 <button type="button" className="avatar-link" onClick={() => onNavigate(`/profile/${person.id}`)}><Avatar profile={person} size="large" /></button>
                 <button type="button" className="person-name-btn" onClick={() => onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
-                <small>@{person.username}</small>
+                <small>@{person.username} · Mutual</small>
                 <div className="person-actions">
                   <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(person)}><MessageCircle size={14} /> Message</button>
                   <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate(`/profile/${person.id}`)}>Profile</button>
@@ -2717,21 +2659,7 @@ function FriendsView({
               </div>
             )
           })}
-          {followRequests.map((req) => {
-            const person = profiles.find((p) => p.id === req.followerId)
-            return (
-              <div className="card list-row" key={req.id}>
-                <button type="button" className="avatar-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}><Avatar profile={person} /></button>
-                <div className="row-copy">
-                  <button type="button" className="row-name-link" onClick={() => person && onNavigate(`/profile/${person.id}`)}>{nameOf(person)}</button>
-                  <small>Follow request · {dateLabel(req.createdAt)}</small>
-                </div>
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => onApproveFollow(req)}>Approve</button>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onRejectFollow(req)}>Decline</button>
-              </div>
-            )
-          })}
-          {!incoming.length && !followRequests.length && <EmptyState icon={<UserCheck size={22} />} title="No pending requests" text="You’re all caught up." />}
+          {!incoming.length && <EmptyState icon={<UserCheck size={22} />} title="No pending requests" text="You’re all caught up." />}
         </div>
       )}
     </div>
@@ -3756,7 +3684,7 @@ function OwnProfileView({ profile, user, posts, followersCount, followingCount, 
   )
 }
 
-function MemberProfileView({ targetId, currentUserId, accepted, follows, blocked, onRequest, onFollow, onBlock, onUnblock, onMessage, onReport, onNavigate }) {
+function MemberProfileView({ targetId, currentUserId, accepted, outgoing = [], blocked, onRequest, onBlock, onUnblock, onMessage, onReport, onNavigate }) {
   const [target, setTarget] = useState(null)
   const [targetPosts, setTargetPosts] = useState([])
   const [loading, setLoading] = useState(true)
@@ -3778,7 +3706,7 @@ function MemberProfileView({ targetId, currentUserId, accepted, follows, blocked
   if (!target) return <EmptyState icon={<UserRound size={24} />} title="Profile not found" text="This account may have been removed." action="Back to Feed" onAction={() => onNavigate('/feed')} />
 
   const isFriend = accepted.includes(target.id)
-  const followRow = follows.find((f) => f.followingId === target.id)
+  const isPending = outgoing.some((r) => r.addresseeId === target.id)
 
   return (
     <div className="stack-page">
@@ -3793,13 +3721,15 @@ function MemberProfileView({ targetId, currentUserId, accepted, follows, blocked
               ) : (
                 <>
                   {isFriend ? (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(target)}><MessageCircle size={15} /> Message</button>
+                    <>
+                      <span className="btn btn-secondary btn-sm is-static" aria-label="Friends"><Check size={14} /> Friends</span>
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => onMessage(target)}><MessageCircle size={15} /> Message</button>
+                    </>
                   ) : (
-                    <button type="button" className="btn btn-primary btn-sm" onClick={() => onRequest(target.id)}><UserPlus size={15} /> Add friend</button>
+                    <button type="button" className={`btn btn-sm ${isPending ? 'btn-secondary' : 'btn-primary'}`} disabled={isPending} onClick={() => onRequest(target.id)}>
+                      {isPending ? <><Check size={15} /> Requested</> : <><UserPlus size={15} /> Add friend</>}
+                    </button>
                   )}
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => onFollow(target)}>
-                    {followRow ? (followRow.status === 'pending' ? 'Requested' : 'Following') : 'Follow'}
-                  </button>
                   <button type="button" className="icon-btn" title="Report user" onClick={() => onReport({ type: 'user', id: target.id, ownerId: target.id, label: nameOf(target) })}><Flag size={16} /></button>
                   <button type="button" className="icon-btn" title="Block user" onClick={() => onBlock(target)}><Ban size={16} /></button>
                 </>
