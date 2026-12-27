@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Camera, ImagePlus, RefreshCw, RotateCcw, Send, Sparkles, X } from 'lucide-react'
+import { Camera, ImagePlus, RefreshCw, RotateCcw, Send, Sparkles, Type, Wand2, X } from 'lucide-react'
 import { useObjectUrl } from './UI'
+import { ImageEditorModal } from './ImageEditorModal'
 
 export function CameraCreateModal({ open, onClose, onPostPhoto, onAddStory, onError }) {
   const videoRef = useRef(null)
@@ -10,6 +11,9 @@ export function CameraCreateModal({ open, onClose, onPostPhoto, onAddStory, onEr
   const [capturedFile, setCapturedFile] = useState(null)
   const [caption, setCaption] = useState('')
   const [busyMode, setBusyMode] = useState('') // '' | 'post' | 'story'
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorMode, setEditorMode] = useState('story')
+  const [editorBlank, setEditorBlank] = useState(false)
   const previewUrl = useObjectUrl(capturedFile)
 
   const stopStream = useCallback(() => {
@@ -53,11 +57,13 @@ export function CameraCreateModal({ open, onClose, onPostPhoto, onAddStory, onEr
       setCaption('')
       setBusyMode('')
       setCameraError('')
+      setEditorOpen(false)
+      setEditorBlank(false)
       return undefined
     }
-    if (!capturedFile) startCamera(facing)
+    if (!capturedFile && !editorOpen) startCamera(facing)
     return () => stopStream()
-  }, [open, facing, capturedFile, startCamera, stopStream])
+  }, [open, facing, capturedFile, editorOpen, startCamera, stopStream])
 
   if (!open) return null
 
@@ -141,11 +147,13 @@ export function CameraCreateModal({ open, onClose, onPostPhoto, onAddStory, onEr
 
         <div className="camera-stage">
           {capturedFile ? (
-            capturedFile.type.startsWith('video/') ? (
-              <video src={previewUrl} controls autoPlay playsInline className="camera-preview-media" />
-            ) : (
-              <img src={previewUrl} alt="Captured preview" className="camera-preview-media" />
-            )
+            previewUrl ? (
+              capturedFile.type.startsWith('video/') ? (
+                <video src={previewUrl} controls autoPlay playsInline className="camera-preview-media" />
+              ) : (
+                <img src={previewUrl} alt="Captured preview" className="camera-preview-media" />
+              )
+            ) : null
           ) : cameraError ? (
             <div className="camera-fallback">
               <Camera size={40} />
@@ -169,6 +177,19 @@ export function CameraCreateModal({ open, onClose, onPostPhoto, onAddStory, onEr
         <footer className="camera-controls">
           {capturedFile ? (
             <div className="camera-share-panel">
+              {!capturedFile.type.startsWith('video/') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm camera-edit-btn"
+                  onClick={() => {
+                    setEditorBlank(false)
+                    setEditorMode('story')
+                    setEditorOpen(true)
+                  }}
+                >
+                  <Wand2 size={15} /> Edit: Filters, Fonts &amp; Stickers
+                </button>
+              )}
               <input
                 className="camera-caption-input"
                 value={caption}
@@ -215,15 +236,33 @@ export function CameraCreateModal({ open, onClose, onPostPhoto, onAddStory, onEr
               <button
                 type="button"
                 className="camera-gallery-btn"
-                aria-label="Switch camera"
-                onClick={() => setFacing((f) => (f === 'environment' ? 'user' : 'environment'))}
+                aria-label="Create text story or post"
+                title="Create styled text story or post"
+                onClick={() => {
+                  stopStream()
+                  setEditorBlank(true)
+                  setEditorMode('story')
+                  setEditorOpen(true)
+                }}
               >
-                <RefreshCw size={20} />
+                <Type size={20} />
               </button>
             </div>
           )}
         </footer>
       </div>
+      <ImageEditorModal
+        open={editorOpen}
+        file={editorBlank ? null : capturedFile}
+        mode={editorMode}
+        title={editorBlank ? 'Create with Text & Gradients' : 'Edit Photo'}
+        onClose={() => { setEditorOpen(false); setEditorBlank(false) }}
+        onDone={(editedFile) => {
+          setCapturedFile(editedFile)
+          setEditorOpen(false)
+          setEditorBlank(false)
+        }}
+      />
     </div>
   )
 }

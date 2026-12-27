@@ -46,22 +46,54 @@ function BackendSetupScreen() {
   )
 }
 
+function getSystemTheme() {
+  if (typeof window === 'undefined' || !window.matchMedia) return 'light'
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
 export default function App() {
   const { pathname, search, navigate } = useRouter()
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(apiConfigured)
   const [toast, setToast] = useState(null)
-  const [theme, setTheme] = useState(() => {
-    try { return window.localStorage.getItem('socialpulse.theme') || 'light' } catch { return 'light' }
+  const [themeMode, setThemeMode] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('socialpulse.themeMode')
+      if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+      return 'system'
+    } catch {
+      return 'system'
+    }
   })
+  const [systemTheme, setSystemTheme] = useState(getSystemTheme)
   const [accentTheme, setAccentTheme] = useState(() => {
     try { return window.localStorage.getItem('socialpulse.accent') || 'violet' } catch { return 'violet' }
   })
 
+  const theme = themeMode === 'system' ? systemTheme : themeMode
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (event) => setSystemTheme(event.matches ? 'dark' : 'light')
+    setSystemTheme(media.matches ? 'dark' : 'light')
+    if (media.addEventListener) {
+      media.addEventListener('change', onChange)
+      return () => media.removeEventListener('change', onChange)
+    }
+    media.addListener(onChange)
+    return () => media.removeListener(onChange)
+  }, [])
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    try { window.localStorage.setItem('socialpulse.theme', theme) } catch { /* ignore */ }
-  }, [theme])
+    try {
+      window.localStorage.setItem('socialpulse.themeMode', themeMode)
+      window.localStorage.setItem('socialpulse.theme', theme)
+    } catch { /* ignore */ }
+    const metaTheme = document.querySelector('meta[name="theme-color"]')
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#6d4aff')
+  }, [theme, themeMode])
 
   useEffect(() => {
     document.documentElement.dataset.accent = accentTheme
@@ -107,8 +139,10 @@ export default function App() {
       onNavigate: navigate,
       onFlash: flash,
       theme,
-      setTheme,
-      toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
+      themeMode,
+      setThemeMode,
+      setTheme: (next) => setThemeMode(next === 'light' || next === 'dark' || next === 'system' ? next : 'system'),
+      toggleTheme: () => setThemeMode(theme === 'dark' ? 'light' : 'dark'),
       accentTheme,
       setAccentTheme,
     }

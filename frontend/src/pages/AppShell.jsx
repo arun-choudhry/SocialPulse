@@ -2,9 +2,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Copy, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
-  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
-  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2,
-  UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, X,
+  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorSmartphone, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
+  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2, Type,
+  UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, Wand2, X,
 } from 'lucide-react'
 import {
   changePassword, deleteAccount, requestEmailVerification, signOut, updateProfile,
@@ -24,6 +24,7 @@ import {
 import { Avatar, Brand, ConfirmModal, EmptyState, FeedSkeleton, useObjectUrl } from '../components/UI'
 import { ReportModal } from '../components/ReportModal'
 import { CameraCreateModal } from '../components/CameraCreateModal'
+import { ImageEditorModal } from '../components/ImageEditorModal'
 import { AccountSwitcherModal } from '../components/AccountSwitcherModal'
 
 function pageFromPath(pathname) {
@@ -37,7 +38,7 @@ function pageFromPath(pathname) {
   return map[seg] || 'Feed'
 }
 
-export function AppShell({ user, pathname, onNavigate, onFlash, theme, setTheme, toggleTheme, accentTheme, setAccentTheme }) {
+export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode = 'system', setThemeMode, setTheme, toggleTheme, accentTheme, setAccentTheme }) {
   const page = pageFromPath(pathname)
   const viewingUserId = page === 'UserProfile' ? pathname.split('/')[2] : null
 
@@ -1846,6 +1847,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, setTheme,
                   blocks={blocks}
                   profileMap={profileMap}
                   theme={theme}
+                  themeMode={themeMode}
+                  setThemeMode={setThemeMode}
                   setTheme={setTheme}
                   toggleTheme={toggleTheme}
                   accentTheme={accentTheme}
@@ -2066,6 +2069,8 @@ function FeedView({
   onMessage, onNavigate, onReport, highlightedPostId,
 }) {
   const [showGifInput, setShowGifInput] = useState(false)
+  const [studioOpen, setStudioOpen] = useState(false)
+  const [studioBlank, setStudioBlank] = useState(false)
   const previewUrl = useObjectUrl(mediaFile)
   return (
     <div className="stack-page">
@@ -2087,7 +2092,16 @@ function FeedView({
         {mediaFile && (
           <div className="composer-preview">
             <button type="button" className="icon-btn tiny preview-remove" onClick={() => setMediaFile(null)} aria-label="Remove media"><X size={14} /></button>
-            {mediaFile.type.startsWith('video/') ? <video src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Upload preview" />}
+            {!mediaFile.type.startsWith('video/') && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm preview-edit-btn"
+                onClick={() => { setStudioBlank(false); setStudioOpen(true) }}
+              >
+                <Wand2 size={14} /> Edit photo
+              </button>
+            )}
+            {previewUrl && (mediaFile.type.startsWith('video/') ? <video src={previewUrl} controls playsInline /> : <img src={previewUrl} alt="Upload preview" />)}
           </div>
         )}
         {showGifInput && (
@@ -2099,6 +2113,16 @@ function FeedView({
         <div className="composer-bottom">
           <div className="composer-tools">
             <label className="tool-btn"><Image size={16} /> Photo/Video<input type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm" onChange={(e) => { const f = e.target.files?.[0]; if (f) { setMediaFile(f); setGifUrl('') } e.target.value = '' }} /></label>
+            <button
+              type="button"
+              className="tool-btn"
+              onClick={() => {
+                setStudioBlank(!mediaFile || mediaFile.type.startsWith('video/'))
+                setStudioOpen(true)
+              }}
+            >
+              <Wand2 size={16} /> Studio
+            </button>
             <button type="button" className={`tool-btn${showGifInput ? ' active' : ''}`} onClick={() => { setShowGifInput((v) => !v); setMediaFile(null) }}><Smile size={16} /> GIF</button>
             <select className="visibility-select" value={visibility} onChange={(e) => setVisibility(e.target.value)} aria-label="Post visibility">
               <option value="public">Public</option>
@@ -2111,6 +2135,20 @@ function FeedView({
           </button>
         </div>
       </form>
+      <ImageEditorModal
+        open={studioOpen}
+        file={studioBlank ? null : mediaFile}
+        mode="post"
+        title={studioBlank ? 'Create Post Image' : 'Edit Post Photo'}
+        onClose={() => { setStudioOpen(false); setStudioBlank(false) }}
+        onDone={(editedFile) => {
+          setMediaFile(editedFile)
+          setGifUrl('')
+          setShowGifInput(false)
+          setStudioOpen(false)
+          setStudioBlank(false)
+        }}
+      />
 
       {posts.length ? posts.map((post) => (
         <PostCard
@@ -2323,6 +2361,9 @@ function StoriesStrip({ stories, profile, onCreate, onDelete }) {
   const [caption, setCaption] = useState('')
   const [busy, setBusy] = useState(false)
   const [viewer, setViewer] = useState(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorBlank, setEditorBlank] = useState(false)
+  const storyPreviewUrl = useObjectUrl(file)
 
   const groups = [...stories.reduce((map, s) => {
     const g = map.get(s.userId) || { userId: s.userId, author: s.author, items: [] }
@@ -2366,11 +2407,42 @@ function StoriesStrip({ stories, profile, onCreate, onDelete }) {
             <h3>Add to your story</h3>
             <p>Photos and short clips disappear automatically after 24 hours.</p>
             <label className="file-drop"><Camera size={18} /> {file ? file.name : 'Choose a photo or video'}<input type="file" hidden accept="image/*,video/mp4,video/webm" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+            {file && !file.type.startsWith('video/') && (
+              <div className="story-editor-preview">
+                {storyPreviewUrl && <img src={storyPreviewUrl} alt="Story preview" />}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm story-edit-trigger"
+                  onClick={() => { setEditorBlank(false); setEditorOpen(true) }}
+                >
+                  <Wand2 size={14} /> Edit: Filters, Fonts &amp; Stickers
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              onClick={() => { setEditorBlank(true); setEditorOpen(true) }}
+            >
+              <Type size={16} /> Create styled text story
+            </button>
             <label className="field"><span>Caption (optional)</span><input value={caption} onChange={(e) => setCaption(e.target.value)} maxLength={180} placeholder="Add context…" /></label>
             <button type="submit" className="btn btn-primary btn-block" disabled={busy || !file}>{busy ? 'Uploading…' : 'Share story'}</button>
           </form>
         </div>
       )}
+      <ImageEditorModal
+        open={editorOpen}
+        file={editorBlank ? null : file}
+        mode="story"
+        title={editorBlank ? 'Create Text Story' : 'Edit Story'}
+        onClose={() => { setEditorOpen(false); setEditorBlank(false) }}
+        onDone={(editedFile) => {
+          setFile(editedFile)
+          setEditorOpen(false)
+          setEditorBlank(false)
+        }}
+      />
 
       {active && (
         <div className="modal-backdrop" onClick={() => setViewer(null)}>
@@ -3613,7 +3685,7 @@ const GLOBAL_THEMES = [
   { id: 'amber', lightName: 'Amber', darkName: 'Solar', lightColor: '#d97706', darkColor: '#fbbf24' },
 ]
 
-function SettingsView({ user, profile, blocks, profileMap, theme, setTheme, accentTheme = 'violet', setAccentTheme, onUnblock, onReload, onNavigate, onFlash }) {
+function SettingsView({ user, profile, blocks, profileMap, theme, themeMode = 'system', setThemeMode, setTheme, accentTheme = 'violet', setAccentTheme, onUnblock, onReload, onNavigate, onFlash }) {
   const [isPrivate, setIsPrivate] = useState(Boolean(profile?.isPrivate))
   const [messagePrivacy, setMessagePrivacy] = useState(profile?.messagePrivacy || 'friends')
   const [showActivity, setShowActivity] = useState(profile?.showActivity !== false)
@@ -3659,19 +3731,27 @@ function SettingsView({ user, profile, blocks, profileMap, theme, setTheme, acce
 
       <section className="card settings-card">
         <h2>Appearance &amp; Themes</h2>
-        <div className="theme-mode-grid">
+        <div className="theme-mode-grid theme-mode-grid-3">
           <button
             type="button"
-            className={`theme-mode-card${theme !== 'dark' ? ' is-active' : ''}`}
-            onClick={() => setTheme?.('light')}
+            className={`theme-mode-card${themeMode === 'system' ? ' is-active' : ''}`}
+            onClick={() => (setThemeMode || setTheme)?.('system')}
+          >
+            <span className="theme-mode-preview auto"><MonitorSmartphone size={16} /></span>
+            <div><strong>Auto</strong><small>Device ({theme === 'dark' ? 'Dark' : 'Light'})</small></div>
+          </button>
+          <button
+            type="button"
+            className={`theme-mode-card${themeMode === 'light' ? ' is-active' : ''}`}
+            onClick={() => (setThemeMode || setTheme)?.('light')}
           >
             <span className="theme-mode-preview light"><Sun size={16} /></span>
             <div><strong>Light Mode</strong><small>Bright and crisp for daytime</small></div>
           </button>
           <button
             type="button"
-            className={`theme-mode-card${theme === 'dark' ? ' is-active' : ''}`}
-            onClick={() => setTheme?.('dark')}
+            className={`theme-mode-card${themeMode === 'dark' ? ' is-active' : ''}`}
+            onClick={() => (setThemeMode || setTheme)?.('dark')}
           >
             <span className="theme-mode-preview dark"><Moon size={16} /></span>
             <div><strong>Dark Mode</strong><small>Sleek true-black look for low light</small></div>

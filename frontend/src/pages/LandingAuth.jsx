@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
-  ArrowLeft, ArrowRight, Check, Eye, EyeOff, Film, LockKeyhole, Mail,
+  ArrowLeft, ArrowRight, AtSign, Check, Eye, EyeOff, Film, LockKeyhole, Mail,
   MessageCircle, ShieldCheck, Sparkles, User, Users,
 } from 'lucide-react'
 import {
@@ -8,9 +8,9 @@ import {
   signInWithEmailAndPassword, verifyEmailToken,
 } from '../lib/auth'
 import { apiRequest } from '../lib/api'
-import { db, doc, serverTimestamp, setDoc } from '../lib/documentDb'
+import { collection, db, doc, getDocs, limit, query, serverTimestamp, setDoc, where } from '../lib/documentDb'
 import { friendlyError, isStrongPassword, normalizeDisplayName } from '../lib/utils'
-import { Brand } from '../components/UI'
+import { Brand, BrandLogoMark } from '../components/UI'
 
 export function LandingPage({ onNavigate }) {
   // Pre-warm the API server while the user reads or prepares to sign in.
@@ -35,6 +35,9 @@ export function LandingPage({ onNavigate }) {
 
       <main className="landing-main">
         <section className="landing-hero">
+          <div className="hero-logo-wrap">
+            <BrandLogoMark size={78} className="hero-logo-mark" />
+          </div>
           <span className="hero-pill"><Sparkles size={14} /> A calmer, safer corner of the internet</span>
           <h1>Your people,<br /><span>your pulse.</span></h1>
           <p>Stay close to the friends who matter with private-first feeds, 24-hour stories, real-time messaging, and transparent community safety controls.</p>
@@ -85,6 +88,7 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
   const urlToken = params.get('token') || ''
 
   const [name, setName] = useState('')
+  const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -113,13 +117,23 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
     try {
       if (mode === 'register') {
         if (cleanedName.length < 2) throw new Error('Enter a display name with at least 2 characters.')
+        const cleanedUsername = username.trim().toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9_]/g, '')
+        if (!/^[a-z0-9_]{3,28}$/.test(cleanedUsername)) {
+          throw new Error('Username must be 3–28 characters using lowercase letters, numbers, or underscores.')
+        }
         if (!isStrongPassword(password)) throw new Error('Use 10–128 characters with uppercase, lowercase, a number, and a symbol.')
         if (!consent) throw new Error('Please agree to the Terms and Privacy Policy to create your account.')
         const result = await createUserWithEmailAndPassword({}, normalizedEmail, password, cleanedName, { rememberMe, consentVersion: '2026-12' })
-        const username = `${normalizedEmail.split('@')[0].toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 18) || 'member'}_${result.user.uid.slice(0, 7)}`
+        let finalUsername = cleanedUsername
+        try {
+          const existing = await getDocs(query(collection(db, 'profiles'), where('usernameKey', '==', cleanedUsername), limit(1)))
+          if (existing.docs.some((d) => d.id !== result.user.uid)) {
+            finalUsername = `${cleanedUsername.slice(0, 22)}_${result.user.uid.slice(0, 5).toLowerCase()}`
+          }
+        } catch { /* fallback silently if lookup fails */ }
         await setDoc(doc(db, 'profiles', result.user.uid), {
           uid: result.user.uid, displayName: cleanedName, displayNameKey: cleanedName.toLowerCase(),
-          username, usernameKey: username.toLowerCase(), bio: '', headline: '', location: '', website: '', statusText: '',
+          username: finalUsername, usernameKey: finalUsername.toLowerCase(), bio: '', headline: '', location: '', website: '', statusText: '',
           isPrivate: false, messagePrivacy: 'friends', showActivity: true,
           createdAt: serverTimestamp(),
         })
@@ -183,13 +197,35 @@ export function AuthPage({ mode = 'login', search = '', onNavigate }) {
             <p className="auth-subtitle">{copy.sub}</p>
 
             {mode === 'register' && (
-              <label className="field">
-                <span>Full name</span>
-                <div className="input-wrap">
-                  <User size={16} />
-                  <input autoComplete="name" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Aarav Mehta" />
-                </div>
-              </label>
+              <>
+                <label className="field">
+                  <span>Full name</span>
+                  <div className="input-wrap">
+                    <User size={16} />
+                    <input autoComplete="name" required minLength={2} maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="Aarav Mehta" />
+                  </div>
+                </label>
+                <label className="field">
+                  <span>Username</span>
+                  <div className="input-wrap">
+                    <AtSign size={16} />
+                    <input
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      required
+                      minLength={3}
+                      maxLength={28}
+                      pattern="[a-z0-9_]{3,28}"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/^@+/, '').replace(/[^a-z0-9_]/g, '').slice(0, 28))}
+                      placeholder="aarav_mehta"
+                    />
+                  </div>
+                  <small className="field-hint">3–28 characters · lowercase letters, numbers, underscores</small>
+                </label>
+              </>
             )}
 
             {(mode === 'login' || mode === 'register' || mode === 'forgot') && (

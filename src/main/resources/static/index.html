@@ -4,8 +4,23 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="theme-color" content="#6746c6" />
+    <meta name="theme-color" content="#6d4aff" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&family=Oswald:wght@500;600;700&family=Pacifico&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('socialpulse.themeMode') || 'system';
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var resolved = mode === 'dark' || mode === 'light' ? mode : (prefersDark ? 'dark' : 'light');
+          var accent = localStorage.getItem('socialpulse.accent') || 'violet';
+          document.documentElement.dataset.theme = resolved;
+          document.documentElement.dataset.accent = accent;
+        } catch (e) {}
+      })();
+    </script>
     <link rel="canonical" href="https://socialpulse-hub.web.app/" />
     <title>SocialPulse — Your people, your pulse</title>
     <meta name="description" content="SocialPulse is a calm, private-first social platform built for real connections. Share moments, stories, reels, and real-time conversations with the people who matter." />
@@ -18,11 +33,11 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="SocialPulse — Your people, your pulse" />
     <meta name="twitter:description" content="Share everyday moments, stories, and real-time conversations in a calmer corner of the internet." />
-    <script type="module" crossorigin src="/assets/index-BBlyxHVs.js"></script>
+    <script type="module" crossorigin src="/assets/index-abpC18A1.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-Dl_DZoUm.js">
-    <link rel="modulepreload" crossorigin href="/assets/icons-OmQ9p-GU.js">
-    <link rel="modulepreload" crossorigin href="/assets/react-vendor-dVJS111u.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-DPJY7EJ_.css">
+    <link rel="modulepreload" crossorigin href="/assets/icons-CMFMy35O.js">
+    <link rel="modulepreload" crossorigin href="/assets/react-vendor-BXhl1dGz.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-CnjmxIeI.css">
   </head>
   <body>
     <div id="root"></div>

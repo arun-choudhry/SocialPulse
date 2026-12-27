@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react'
-import { Activity, AlertTriangle, ArrowRight, Check, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Check, X } from 'lucide-react'
 import { initialsOf } from '../lib/utils'
 
 export function useObjectUrl(file) {
-  const [url, setUrl] = useState('')
+  const [url, setUrl] = useState(null)
   useEffect(() => {
-    if (!file) { setUrl(''); return undefined }
+    if (!file) { setUrl(null); return undefined }
     const nextUrl = URL.createObjectURL(file)
     setUrl(nextUrl)
     return () => URL.revokeObjectURL(nextUrl)
@@ -13,10 +13,20 @@ export function useObjectUrl(file) {
   return url
 }
 
+export function BrandLogoMark({ size = 34, className = '' }) {
+  return (
+    <span className={`brand-mark${className ? ` ${className}` : ''}`} style={{ width: size, height: size, borderRadius: Math.round(size * 0.3) }} aria-hidden="true">
+      <svg viewBox="0 0 64 64" fill="none" width={Math.round(size * 0.72)} height={Math.round(size * 0.72)}>
+        <path d="M10 34h11l6-15 9 27 6-12h12" stroke="currentColor" strokeWidth="5.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  )
+}
+
 export function Brand({ compact = false }) {
   return (
     <div className={`brand${compact ? ' brand-compact' : ''}`}>
-      <span className="brand-mark"><Activity size={19} strokeWidth={2.7} /></span>
+      <BrandLogoMark size={34} />
       {!compact && <span className="brand-wordmark">social<span>pulse</span><i>.</i></span>}
     </div>
   )
