@@ -14,7 +14,6 @@ export const Timestamp = {
 }
 
 export const serverTimestamp = () => ({ __socialPulseServerTimestamp: true })
-export const deleteField = () => ({ __socialPulseDeleteField: true })
 
 function pathOf(reference) {
   if (!reference || typeof reference.path !== 'string') throw new Error('Invalid SocialPulse data reference.')

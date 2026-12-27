@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
   CircleHelp, Copy, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
@@ -28,9 +28,10 @@ import {
 } from '../lib/utils'
 import { Avatar, Brand, ConfirmModal, EmptyState, FeedSkeleton, useObjectUrl } from '../components/UI'
 import { ReportModal } from '../components/ReportModal'
-import { CameraCreateModal } from '../components/CameraCreateModal'
-import { ImageEditorModal } from '../components/ImageEditorModal'
-import { AccountSwitcherModal } from '../components/AccountSwitcherModal'
+
+const CameraCreateModal = lazy(() => import('../components/CameraCreateModal').then((m) => ({ default: m.CameraCreateModal })))
+const ImageEditorModal = lazy(() => import('../components/ImageEditorModal').then((m) => ({ default: m.ImageEditorModal })))
+const AccountSwitcherModal = lazy(() => import('../components/AccountSwitcherModal').then((m) => ({ default: m.AccountSwitcherModal })))
 
 function pageFromPath(pathname) {
   if (pathname.startsWith('/profile/')) return 'UserProfile'
@@ -2032,44 +2033,50 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
         />
       )}
       <ReportModal target={reportTarget} onClose={() => setReportTarget(null)} onSubmitted={(msg) => onFlash(msg)} />
-      <AccountSwitcherModal
-        open={switcherOpen}
-        currentUser={user}
-        onClose={() => setSwitcherOpen(false)}
-        onLogout={signOutNow}
-        onRegister={() => onNavigate('/register')}
-        onFlash={onFlash}
-      />
-      <CameraCreateModal
-        open={cameraOpen}
-        onClose={() => setCameraOpen(false)}
-        onError={(msg) => onFlash(msg, 'error')}
-        onAddStory={(file, caption) => createStory(file, caption)}
-        onPostPhoto={async (file, caption) => {
-          try {
-            if (file.type.startsWith('video/')) {
-              const duration = await videoDurationOf(file)
-              if (duration && duration > 90) throw new Error('Reels must be 90 seconds or shorter.')
-            }
-            const mediaType = mediaKindForFile(file)
-            const mediaUrl = await uploadCloudinaryFile(file, 'posts')
-            await addDoc(collection(db, 'posts'), {
-              userId: user.uid,
-              body: String(caption || '').trim(),
-              visibility: postVisibility,
-              mediaUrl,
-              mediaType,
-              createdAt: serverTimestamp(),
-            })
-            await loadData(false)
-            onFlash(mediaType === 'video' ? 'Your reel is live!' : 'Photo posted!')
-            return true
-          } catch (error) {
-            onFlash(friendlyError(error), 'error')
-            return false
-          }
-        }}
-      />
+      <Suspense fallback={null}>
+        {switcherOpen && (
+          <AccountSwitcherModal
+            open={switcherOpen}
+            currentUser={user}
+            onClose={() => setSwitcherOpen(false)}
+            onLogout={signOutNow}
+            onRegister={() => onNavigate('/register')}
+            onFlash={onFlash}
+          />
+        )}
+        {cameraOpen && (
+          <CameraCreateModal
+            open={cameraOpen}
+            onClose={() => setCameraOpen(false)}
+            onError={(msg) => onFlash(msg, 'error')}
+            onAddStory={(file, caption) => createStory(file, caption)}
+            onPostPhoto={async (file, caption) => {
+              try {
+                if (file.type.startsWith('video/')) {
+                  const duration = await videoDurationOf(file)
+                  if (duration && duration > 90) throw new Error('Reels must be 90 seconds or shorter.')
+                }
+                const mediaType = mediaKindForFile(file)
+                const mediaUrl = await uploadCloudinaryFile(file, 'posts')
+                await addDoc(collection(db, 'posts'), {
+                  userId: user.uid,
+                  body: String(caption || '').trim(),
+                  visibility: postVisibility,
+                  mediaUrl,
+                  mediaType,
+                  createdAt: serverTimestamp(),
+                })
+                await loadData(false)
+                onFlash(mediaType === 'video' ? 'Your reel is live!' : 'Photo posted!')
+                return true
+              } catch (error) {
+                onFlash(friendlyError(error), 'error')
+                return false
+              }
+            }}
+          />
+        )}
+      </Suspense>
       <ConfirmModal
         open={Boolean(confirmState)}
         title={confirmState?.title || ''}
@@ -2237,20 +2244,24 @@ function FeedView({
           </button>
         </div>
       </form>
-      <ImageEditorModal
-        open={studioOpen}
-        file={studioBlank ? null : mediaFile}
-        mode="post"
-        title={studioBlank ? 'Create Post Image' : 'Edit Post Photo'}
-        onClose={() => { setStudioOpen(false); setStudioBlank(false) }}
-        onDone={(editedFile) => {
-          setMediaFile(editedFile)
-          setGifUrl('')
-          setShowGifInput(false)
-          setStudioOpen(false)
-          setStudioBlank(false)
-        }}
-      />
+      {studioOpen && (
+        <Suspense fallback={null}>
+          <ImageEditorModal
+            open={studioOpen}
+            file={studioBlank ? null : mediaFile}
+            mode="post"
+            title={studioBlank ? 'Create Post Image' : 'Edit Post Photo'}
+            onClose={() => { setStudioOpen(false); setStudioBlank(false) }}
+            onDone={(editedFile) => {
+              setMediaFile(editedFile)
+              setGifUrl('')
+              setShowGifInput(false)
+              setStudioOpen(false)
+              setStudioBlank(false)
+            }}
+          />
+        </Suspense>
+      )}
 
       {posts.length ? posts.map((post) => (
         <PostCard
@@ -2533,18 +2544,22 @@ function StoriesStrip({ stories, profile, onCreate, onDelete }) {
           </form>
         </div>
       )}
-      <ImageEditorModal
-        open={editorOpen}
-        file={editorBlank ? null : file}
-        mode="story"
-        title={editorBlank ? 'Create Text Story' : 'Edit Story'}
-        onClose={() => { setEditorOpen(false); setEditorBlank(false) }}
-        onDone={(editedFile) => {
-          setFile(editedFile)
-          setEditorOpen(false)
-          setEditorBlank(false)
-        }}
-      />
+      {editorOpen && (
+        <Suspense fallback={null}>
+          <ImageEditorModal
+            open={editorOpen}
+            file={editorBlank ? null : file}
+            mode="story"
+            title={editorBlank ? 'Create Text Story' : 'Edit Story'}
+            onClose={() => { setEditorOpen(false); setEditorBlank(false) }}
+            onDone={(editedFile) => {
+              setFile(editedFile)
+              setEditorOpen(false)
+              setEditorBlank(false)
+            }}
+          />
+        </Suspense>
+      )}
 
       {active && (
         <div className="modal-backdrop" onClick={() => setViewer(null)}>

@@ -148,10 +148,6 @@ export async function verifyEmailToken(token) {
   return apiRequest('/api/auth/verify-email', { method: 'POST', body: { token } })
 }
 
-export async function recordConsent(version = '2026-12') {
-  return apiRequest('/api/auth/consent', { method: 'POST', body: { version } })
-}
-
 export async function deleteAccount(password) {
   const activeUid = currentUser?.uid
   const result = await apiRequest('/api/auth/account', { method: 'DELETE', body: { password } })
@@ -160,9 +156,4 @@ export async function deleteAccount(password) {
   storeSessionToken('')
   notify()
   return result
-}
-
-export function setCurrentUser(user) {
-  currentUser = user
-  notify()
 }

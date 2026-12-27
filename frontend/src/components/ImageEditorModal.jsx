@@ -19,6 +19,17 @@ const FILTER_PRESETS = [
   { id: 'cyber', label: 'Cyber', css: 'saturate(1.5) contrast(1.18) hue-rotate(24deg)', tint: 'rgba(139, 108, 246, 0.12)' },
 ]
 
+const STUDIO_FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Oswald:wght@500;600;700&family=Pacifico&family=Playfair+Display:ital,wght@0,600;0,700;1,600&family=Space+Mono:wght@400;700&display=swap'
+
+function ensureStudioFonts() {
+  if (typeof document === 'undefined' || document.getElementById('sp-studio-fonts')) return
+  const link = document.createElement('link')
+  link.id = 'sp-studio-fonts'
+  link.rel = 'stylesheet'
+  link.href = STUDIO_FONTS_HREF
+  document.head.appendChild(link)
+}
+
 const FONT_OPTIONS = [
   { id: 'modern', label: 'Modern', family: "'Manrope', sans-serif", weight: 800 },
   { id: 'clean', label: 'Clean', family: "'DM Sans', sans-serif", weight: 600 },
@@ -137,9 +148,10 @@ export function ImageEditorModal({
 
   const [exporting, setExporting] = useState(false)
 
-  // Reset editor state cleanly when opening with a new file/mode.
+  // Reset editor state cleanly and lazy-load decorative fonts when opening.
   useEffect(() => {
     if (!open) return
+    ensureStudioFonts()
     setTab(file ? 'filters' : 'text')
     setFilterId('original')
     setAdj(DEFAULT_ADJ)
