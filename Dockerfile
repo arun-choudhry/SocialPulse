@@ -14,4 +14,4 @@ ENV PORT=8080
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
   CMD curl -fsS http://127.0.0.1:${PORT}/api/auth/health || exit 1
-ENTRYPOINT ["java", "-jar", "/app/socialpulse.jar"]
+ENTRYPOINT ["java", "-Djdk.httpclient.keepalive.timeout=15", "-Djdk.httpclient.keepalive.timeout.h2=15", "-Djdk.httpclient.connectionPoolSize=32", "-jar", "/app/socialpulse.jar"]

@@ -118,14 +118,24 @@ public class TursoClient {
         }
     }
 
+    private static final int MAX_ATTEMPTS = 4;
+    private static final long[] RETRY_BACKOFF_MS = {100L, 250L, 500L};
+
     private HttpResponse<String> sendWithRetry(HttpRequest request) throws IOException, InterruptedException {
-        try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (IOException firstError) {
-            log.warn("Transient Turso error ({}); retrying once...", firstError.getClass().getSimpleName());
-            Thread.sleep(250);
-            return http.send(request, HttpResponse.BodyHandlers.ofString());
+        IOException lastError = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                return http.send(request, HttpResponse.BodyHandlers.ofString());
+            } catch (IOException error) {
+                lastError = error;
+                if (attempt == MAX_ATTEMPTS) break;
+                long delayMs = RETRY_BACKOFF_MS[Math.min(attempt - 1, RETRY_BACKOFF_MS.length - 1)];
+                log.debug("Transient Turso error ({}: {}); retry {}/{} in {}ms",
+                        error.getClass().getSimpleName(), error.getMessage(), attempt, MAX_ATTEMPTS - 1, delayMs);
+                Thread.sleep(delayMs);
+            }
         }
+        throw lastError;
     }
 
     private ObjectNode toSqlArg(Object value) {
