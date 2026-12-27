@@ -10,6 +10,9 @@
         ],
         "socialpulse-hub": [
           "socialpulse-hub"
+        ],
+        "mysocialpulse": [
+          "mysocialpulse"
         ]
       }
     }

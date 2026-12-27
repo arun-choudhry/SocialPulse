@@ -53,7 +53,7 @@ public class EmailService {
             @Value("${spring.mail.username:}") String smtpUsername,
             @Value("${spring.mail.password:}") String smtpPassword,
             @Value("${socialpulse.mail-from:}") String fromAddress,
-            @Value("${socialpulse.public-app-url:https://socialpulse-hub.web.app}") String publicAppUrl,
+            @Value("${socialpulse.public-app-url:https://mysocialpulse.web.app}") String publicAppUrl,
             @Value("${brevo.api-key:}") String brevoApiKey) {
         this.mailSenderProvider = mailSenderProvider;
         this.mapper = new ObjectMapper();

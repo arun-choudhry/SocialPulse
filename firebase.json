@@ -11,7 +11,7 @@
       "redirects": [
         {
           "source": "/",
-          "destination": "https://socialpulse-hub.web.app/",
+          "destination": "https://mysocialpulse.web.app/",
           "type": 301
         }
       ],
@@ -24,6 +24,28 @@
     },
     {
       "target": "socialpulse-hub",
+      "public": "hosting-redirect",
+      "ignore": [
+        "firebase.json",
+        "**/.*",
+        "**/node_modules/**"
+      ],
+      "redirects": [
+        {
+          "source": "/",
+          "destination": "https://mysocialpulse.web.app/",
+          "type": 301
+        }
+      ],
+      "rewrites": [
+        {
+          "source": "**",
+          "destination": "/index.html"
+        }
+      ]
+    },
+    {
+      "target": "mysocialpulse",
       "public": "src/main/resources/static",
       "ignore": [
         "firebase.json",

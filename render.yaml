@@ -19,9 +19,9 @@ services:
       - key: CLOUDINARY_API_SECRET
         sync: false
       - key: SOCIALPULSE_ALLOWED_ORIGINS
-        value: https://socialpulse-hub.web.app
+        value: https://mysocialpulse.web.app,https://socialpulse-hub.web.app
       - key: SOCIALPULSE_PUBLIC_APP_URL
-        value: https://socialpulse-hub.web.app
+        value: https://mysocialpulse.web.app
       - key: SOCIALPULSE_ADMIN_EMAILS
         sync: false
       - key: SMTP_HOST

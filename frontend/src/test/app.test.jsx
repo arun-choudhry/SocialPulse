@@ -19,7 +19,7 @@ describe('Security & Validation Utilities', () => {
     expect(safeWebsiteValue('javascript:alert(1)')).toBeNull()
     expect(safeWebsiteValue('http://insecure.example.com')).toBeNull()
     expect(safeWebsiteValue('https://user:pass@evil.com')).toBeNull()
-    expect(safeWebsiteValue('https://socialpulse-hub.web.app')).toBe('https://socialpulse-hub.web.app/')
+    expect(safeWebsiteValue('https://mysocialpulse.web.app')).toBe('https://mysocialpulse.web.app/')
     expect(safeHttpsMediaUrl('data:text/html,<script>alert(1)</script>')).toBeNull()
     expect(safeHttpsMediaUrl('https://res.cloudinary.com/demo/image/upload/a.jpg')).toContain('res.cloudinary.com')
   })

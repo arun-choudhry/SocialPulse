@@ -8,4 +8,4 @@ Allow: /grievance
 Disallow: /admin/
 Disallow: /api/
 
-Sitemap: https://socialpulse-hub.web.app/sitemap.xml
+Sitemap: https://mysocialpulse.web.app/sitemap.xml

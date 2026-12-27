@@ -55,14 +55,14 @@ For Render, add the values in **Dashboard → your `socialpulse-api` service →
 
 ## Deploy
 
-Deploy the Spring Boot API with the Turso and Cloudinary environment variables above. Set `SOCIALPULSE_ALLOWED_ORIGINS` to `https://socialpulse-hub.web.app`. Set the public API HTTPS URL in `frontend/.env.local` as `VITE_API_BASE_URL`, build React, and deploy Firebase Hosting:
+Deploy the Spring Boot API with the Turso and Cloudinary environment variables above. Set `SOCIALPULSE_ALLOWED_ORIGINS` to `https://mysocialpulse.web.app,https://socialpulse-hub.web.app`. Set the public API HTTPS URL in `frontend/.env.local` as `VITE_API_BASE_URL`, build React, and deploy Firebase Hosting:
 
 ```powershell
 cd C:\Users\Public\SocialPulse\frontend
 npm ci
 npm run build
 cd ..
-firebase deploy --only hosting:socialpulse-hub
+firebase deploy --only hosting:mysocialpulse,hosting:socialpulse-hub,hosting:default
 ```
 
 The deployed frontend needs the public API URL. Media uploads also need the Cloudinary values configured on the Spring Boot server.

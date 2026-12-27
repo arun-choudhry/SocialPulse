@@ -9,7 +9,7 @@
 | Layer | Technology | Location |
 |---|---|---|
 | Frontend SPA | React 19 + Vite 8 (lazy code-splitting) | `frontend/` → built to `src/main/resources/static/` |
-| Hosting | Firebase Hosting (`socialpulse-hub`) | `firebase.json` (with security headers & SPA rewrites) |
+| Hosting | Firebase Hosting (`mysocialpulse`) | `firebase.json` (with security headers, SPA rewrites & 301 redirects from old sites) |
 | Backend API | Spring Boot 3.3.4 (Java 17+ / Docker non-root) | `src/main/java/com/socialpulse/main/` |
 | Database | Turso (libSQL over HTTPS) | Auto-migrated via `CloudSchemaInitializer.java` |
 | Media Storage | Cloudinary (server-signed uploads) | `CloudinaryStorageService.java` |
@@ -27,7 +27,7 @@
 | `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name (move out of `render.yaml` literal if switching accounts) |
 | `CLOUDINARY_API_KEY` | Cloudinary API key |
 | `CLOUDINARY_API_SECRET` | Cloudinary API secret |
-| `SOCIALPULSE_ALLOWED_ORIGINS` | `https://socialpulse-hub.web.app,https://your-custom-domain.com` |
+| `SOCIALPULSE_ALLOWED_ORIGINS` | `https://mysocialpulse.web.app,https://socialpulse-hub.web.app,https://your-custom-domain.com` |
 | `SOCIALPULSE_ADMIN_EMAILS` | Comma-separated allowlist of verified admin login emails |
 | `SOCIALPULSE_MAIL_CONFIGURED` | Set to `true` only once outbound SMTP/Resend/Postmark email sending is wired |
 
@@ -62,7 +62,7 @@
 4. **Deploy backend API (Render)** — confirm `/api/auth/health` returns `{"status":"ok"}`. Turso schema upgrades run idempotently on startup (`CloudSchemaInitializer`).
 5. **Deploy frontend (Firebase Hosting):**
    ```powershell
-   firebase deploy --only hosting:socialpulse-hub
+   firebase deploy --only hosting:mysocialpulse,hosting:socialpulse-hub,hosting:default
    ```
 6. **Optional (only if reusing legacy Firebase backup project):** Test `firestore.rules` and `storage.rules` in the **Firebase Emulator Suite** before any production publish.
 

@@ -12,7 +12,7 @@ class EmailServiceTest {
         DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
         EmailService service = new EmailService(
                 factory.getBeanProvider(JavaMailSender.class),
-                "", "", "", "", "https://socialpulse-hub.web.app/");
+                "", "", "", "", "https://mysocialpulse.web.app/");
         assertFalse(service.isConfigured());
         assertFalse(service.sendVerificationEmail("u@example.com", "Aarav", "tok123"));
         assertFalse(service.sendPasswordResetEmail("u@example.com", "Aarav", "tok123"));
@@ -23,9 +23,9 @@ class EmailServiceTest {
         DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
         EmailService service = new EmailService(
                 factory.getBeanProvider(JavaMailSender.class),
-                "smtp.gmail.com", "me@gmail.com", "pass", "me@gmail.com", "https://socialpulse-hub.web.app/");
+                "smtp.gmail.com", "me@gmail.com", "pass", "me@gmail.com", "https://mysocialpulse.web.app/");
         String url = service.buildActionUrl("/verify-email", "abc+123=xyz");
-        assertEquals("https://socialpulse-hub.web.app/verify-email?token=abc%2B123%3Dxyz", url);
+        assertEquals("https://mysocialpulse.web.app/verify-email?token=abc%2B123%3Dxyz", url);
 
         String escaped = EmailService.escapeHtml("<script>alert(\"x\")</script>");
         assertFalse(escaped.contains("<script>"));
@@ -41,7 +41,7 @@ class EmailServiceTest {
         DefaultListableBeanFactory factory = new DefaultListableBeanFactory();
         EmailService service = new EmailService(
                 factory.getBeanProvider(JavaMailSender.class),
-                "", "", "", "SocialPulse <noreply@example.com>", "https://socialpulse-hub.web.app", "xkeysib-test");
+                "", "", "", "SocialPulse <noreply@example.com>", "https://mysocialpulse.web.app", "xkeysib-test");
         assertTrue(service.isBrevoConfigured());
         assertTrue(service.isConfigured());
         assertFalse(service.isSmtpConfigured());

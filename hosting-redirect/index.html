@@ -6,16 +6,17 @@
     <meta name="robots" content="noindex" />
     <title>SocialPulse has moved</title>
     <script>
-      if (window.location.hostname.toLowerCase() === "socialpulse-c819b.web.app") {
+      const host = window.location.hostname.toLowerCase();
+      if (host === "socialpulse-c819b.web.app" || host === "socialpulse-hub.web.app") {
         const destination = new URL(window.location.href);
         destination.protocol = "https:";
-        destination.hostname = "socialpulse-hub.web.app";
+        destination.hostname = "mysocialpulse.web.app";
         destination.port = "";
         window.location.replace(destination.href);
       }
     </script>
   </head>
   <body>
-    <p>SocialPulse has moved to <a href="https://socialpulse-hub.web.app/">socialpulse-hub.web.app</a>.</p>
+    <p>SocialPulse has moved to <a href="https://mysocialpulse.web.app/">mysocialpulse.web.app</a>.</p>
   </body>
 </html>
