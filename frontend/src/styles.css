@@ -1046,14 +1046,24 @@ body.has-call-banner::before {
 .call-fullscreen-stage {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-}
-.call-remote-full {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  background: #000;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #09080f;
+}
+.call-remote-full {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center center;
+  background: radial-gradient(circle at 50% 45%, #1d1830 0%, #09080f 100%);
   display: block;
 }
 .call-remote-full.is-hidden { display: none; }
@@ -1288,13 +1298,19 @@ body.has-call-banner::before {
     background: radial-gradient(circle at 50% 45%, #1d1830 0%, #09080f 100%);
   }
   .call-local-pip {
-    width: 168px;
-    border-radius: 18px;
+    width: 180px;
+    aspect-ratio: 16 / 10;
+    border-radius: 14px;
   }
   .call-fullscreen-overlay.is-mini-video {
     inset: auto 24px 24px auto;
-    width: 196px;
-    height: 262px;
+    width: 300px;
+    height: 196px;
+    border-radius: 18px;
+  }
+  .call-fullscreen-overlay.is-mini-video .call-remote-full {
+    object-fit: contain;
+    background: #0b0a12;
   }
   .call-hud-btn,
   .call-ctrl-btn,
@@ -2851,4 +2867,98 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+/* Video Call Auto-Hide HUD (10s or tap screen) */
+.call-hud-top,
+.call-hud-bottom {
+  transition: opacity 0.24s ease, transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.call-fullscreen-overlay.is-hud-hidden .call-hud-top {
+  opacity: 0;
+  transform: translateY(-18px);
+  pointer-events: none;
+}
+.call-fullscreen-overlay.is-hud-hidden .call-hud-bottom {
+  opacity: 0;
+  transform: translateY(20px);
+  pointer-events: none;
+}
+.call-fullscreen-overlay.is-hud-hidden {
+  cursor: pointer;
+}
+.call-local-pip.is-hud-hidden {
+  opacity: 0.92;
+}
+
+/* Audio Output Channel Switcher (Earpiece / Speaker / Bluetooth / Mute) */
+.call-audio-menu {
+  position: fixed;
+  left: 50%;
+  bottom: calc(118px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: min(300px, calc(100vw - 28px));
+  z-index: 148;
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(20, 18, 30, 0.94);
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.58);
+  color: #fff;
+  display: grid;
+  gap: 8px;
+}
+.call-audio-list {
+  display: grid;
+  gap: 4px;
+}
+.call-audio-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 11px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+.call-audio-item:hover { background: rgba(255, 255, 255, 0.1); }
+.call-audio-item.is-active { background: rgba(139, 108, 246, 0.28); color: #fff; font-weight: 700; }
+.call-audio-item.is-danger { color: #ff7b88; }
+.call-audio-item.is-danger.is-active { background: rgba(225, 60, 79, 0.26); color: #ff9aa5; }
+.call-audio-item span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-audio-check { flex: none; color: #c4b5fd; }
+.call-audio-note { font-size: 11.5px; color: rgba(255, 255, 255, 0.68); line-height: 1.35; padding: 2px 4px 0; }
+
+/* Enhanced Floating Small Call Window Actions (PC & Mobile) */
+.call-mini-video-top span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.call-mini-video-top span i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.72);
+}
+.call-mini-video-top span.is-live i {
+  background: #46df9e;
+  box-shadow: 0 0 6px rgba(70, 223, 158, 0.85);
+}
+.call-mini-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.call-mini-icon-btn.is-muted {
+  background: #e13c4f;
 }

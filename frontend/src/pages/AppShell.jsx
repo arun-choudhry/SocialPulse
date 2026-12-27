@@ -1,9 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft, Ban, Bell, BellOff, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
-  CircleHelp, Copy, Film, Flag, Globe, Grid3X3, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
-  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorSmartphone, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, PictureInPicture2, Plus, Repeat2, Search,
-  Send, Settings, Shield, ShieldCheck, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2, Type,
+  ArrowLeft, Ban, Bell, BellOff, Bluetooth, Bookmark, Camera, Check, CheckCheck, ChevronDown, ChevronRight,
+  CircleHelp, Copy, Film, Flag, Globe, Grid3X3, Headphones, Heart, Home, Image, Info, List, Lock, LogOut, Maximize2, Menu,
+  MessageCircle, MessageSquareWarning, Mic, MicOff, Minimize2, MonitorOff, MonitorSmartphone, MonitorUp, Moon, MoreHorizontal, Pencil, Phone, PhoneMissed, PhoneOff, Plus, Repeat2, Search,
+  Send, Settings, Shield, ShieldCheck, Smartphone, Smile, Sparkles, Sun, SwitchCamera, ThumbsUp, Timer, Trash2, Type,
   UserCheck, UserPlus, UserRound, Users, Video, VideoOff, Volume2, VolumeX, Wand2, X,
 } from 'lucide-react'
 import {
@@ -4063,6 +4063,27 @@ function hasLiveVideo(stream) {
   return Boolean(stream?.getVideoTracks?.().some((t) => t.readyState === 'live' && t.enabled !== false))
 }
 
+function classifyAudioDevice(label = '', deviceId = '') {
+  const lower = String(label || '').toLowerCase()
+  const idLower = String(deviceId || '').toLowerCase()
+  if (/bluetooth|airpod|buds|headset|wireless|hands-free|handsfree|bose|sony|jbl|boat|noise|oneplus|galaxy/.test(lower)) {
+    return { kind: 'bluetooth', short: 'Bluetooth', Icon: Bluetooth }
+  }
+  if (/headphone|earphone|usb audio|wired|aux/.test(lower)) {
+    return { kind: 'headphones', short: 'Headset', Icon: Headphones }
+  }
+  if (/earpiece|handset|receiver|communications|built-in receiver/.test(lower) || idLower === 'communications') {
+    return { kind: 'earpiece', short: 'Earpiece', Icon: Smartphone }
+  }
+  if (/speaker|loudspeaker|external/.test(lower)) {
+    return { kind: 'speaker', short: 'Speaker', Icon: Volume2 }
+  }
+  if (idLower === 'default') {
+    return { kind: 'speaker', short: 'Speaker', Icon: Volume2 }
+  }
+  return { kind: 'speaker', short: 'Speaker', Icon: Volume2 }
+}
+
 function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggleSpeaker, onToggleScreenShare, onSwitchCamera, onInvite, version }) {
   const remoteRef = useRef(null)
   const remoteAudioRef = useRef(null)
@@ -4070,23 +4091,54 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const stageRef = useRef(null)
   const dragRef = useRef(null)
   const miniDragRef = useRef(null)
+  const hideTimerRef = useRef(null)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [inviteQuery, setInviteQuery] = useState('')
+  const [audioMenuOpen, setAudioMenuOpen] = useState(false)
+  const [audioOutputs, setAudioOutputs] = useState([])
+  const [selectedSinkId, setSelectedSinkId] = useState('default')
+  const [audioNotice, setAudioNotice] = useState('')
+  const [hudVisible, setHudVisible] = useState(true)
   const [elapsed, setElapsed] = useState(0)
-  const [viewMode, setViewMode] = useState('full') // 'full' | 'bar' | 'pip-video'
-  const [nativePip, setNativePip] = useState(false)
-  const [pipPos, setPipPos] = useState({ x: 16, y: 84 })
+  const [viewMode, setViewMode] = useState('full') // 'full' | 'bar' | 'mini-video'
+  const [pipPos, setPipPos] = useState(() => (
+    typeof window !== 'undefined' && window.innerWidth >= 821
+      ? { x: Math.max(16, window.innerWidth - 204), y: 84 }
+      : { x: 16, y: 84 }
+  ))
   const [miniPos, setMiniPos] = useState(null)
 
+  const sinkSupported = typeof HTMLMediaElement !== 'undefined' && typeof HTMLMediaElement.prototype?.setSinkId === 'function'
   const minimized = viewMode !== 'full'
   const activeLocalStream = call.sharingScreen && call.screenStream ? call.screenStream : call.localStream
   const isFrontCam = !call.sharingScreen && call.facingMode !== 'environment'
   const remoteHasVideo = call.mode === 'video' && hasLiveVideo(call.remoteStream)
   const localHasVideo = call.mode === 'video' && (call.sharingScreen ? Boolean(call.screenStream) : hasLiveVideo(call.localStream))
-  const isMiniVideo = viewMode === 'pip-video' && !nativePip && call.mode === 'video' && (remoteHasVideo || localHasVideo)
-  const isMiniPill = (viewMode === 'bar' || nativePip || (viewMode === 'pip-video' && !isMiniVideo))
+  const isMiniVideo = viewMode === 'mini-video'
+  const isMiniPill = viewMode === 'bar'
+  const isAnswered = !call.incoming && (Boolean(call.answeredAt) || call.connectionState === 'connected')
 
-  // Dedicated persistent remote audio player — guarantees audible sound on every browser & call mode.
+  // Enumerate connected audio output devices (earpiece, speaker, Bluetooth headset) and track hot-plug changes.
+  useEffect(() => {
+    let active = true
+    const refreshDevices = async () => {
+      if (!navigator.mediaDevices?.enumerateDevices) return
+      try {
+        const list = await navigator.mediaDevices.enumerateDevices()
+        if (!active) return
+        const outputs = list.filter((d) => d.kind === 'audiooutput')
+        setAudioOutputs(outputs)
+      } catch { /* ignore */ }
+    }
+    refreshDevices()
+    navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices)
+    return () => {
+      active = false
+      navigator.mediaDevices?.removeEventListener?.('devicechange', refreshDevices)
+    }
+  }, [call.mode, version, audioMenuOpen])
+
+  // Apply selected audio output device (sinkId) and mute state cleanly.
   useEffect(() => {
     const audioEl = remoteAudioRef.current
     const stream = call.remoteStream
@@ -4095,62 +4147,71 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
       if (audioEl.srcObject !== stream) audioEl.srcObject = stream
       audioEl.volume = 1
       audioEl.muted = Boolean(call.speakerOff)
+      if (sinkSupported && selectedSinkId) {
+        audioEl.setSinkId(selectedSinkId).catch(() => {})
+      }
       if (!call.speakerOff) audioEl.play?.().catch(() => {})
     }
     syncAudio()
     stream.addEventListener('addtrack', syncAudio)
     return () => stream.removeEventListener('addtrack', syncAudio)
-  }, [call.remoteStream, call.speakerOff, version])
+  }, [call.remoteStream, call.speakerOff, selectedSinkId, sinkSupported, version])
 
   useEffect(() => {
     const el = remoteRef.current
-    if (!el) return undefined
-    if (call.remoteStream) {
-      if (el.srcObject !== call.remoteStream) el.srcObject = call.remoteStream
-      el.play?.().catch(() => {})
-    }
-    const handleLeavePip = () => {
-      setNativePip(false)
-      setViewMode('full')
-    }
-    const handleWebkitMode = () => {
-      const inPip = el.webkitPresentationMode === 'picture-in-picture'
-      setNativePip(inPip)
-      if (!inPip) setViewMode('full')
-    }
-    el.addEventListener('leavepictureinpicture', handleLeavePip)
-    el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
-    return () => {
-      el.removeEventListener('leavepictureinpicture', handleLeavePip)
-      el.removeEventListener('webkitpresentationmodechanged', handleWebkitMode)
-    }
-  }, [call.remoteStream, call.mode, version])
+    if (!el || !call.remoteStream) return
+    if (el.srcObject !== call.remoteStream) el.srcObject = call.remoteStream
+    el.play?.().catch(() => {})
+  }, [call.remoteStream, call.mode, version, isMiniVideo])
 
   useEffect(() => {
     const el = localRef.current
-    if (!el) return undefined
-    if (activeLocalStream && el.srcObject !== activeLocalStream) {
-      el.srcObject = activeLocalStream
-      el.play?.().catch(() => {})
-    }
-    const handleLeavePip = () => {
-      setNativePip(false)
-      setViewMode('full')
-    }
-    const handleWebkitMode = () => {
-      const inPip = el.webkitPresentationMode === 'picture-in-picture'
-      setNativePip(inPip)
-      if (!inPip) setViewMode('full')
-    }
-    el.addEventListener('leavepictureinpicture', handleLeavePip)
-    el.addEventListener('webkitpresentationmodechanged', handleWebkitMode)
-    return () => {
-      el.removeEventListener('leavepictureinpicture', handleLeavePip)
-      el.removeEventListener('webkitpresentationmodechanged', handleWebkitMode)
-    }
-  }, [activeLocalStream, call.mode, version])
+    if (!el || !activeLocalStream) return
+    if (el.srcObject !== activeLocalStream) el.srcObject = activeLocalStream
+    el.play?.().catch(() => {})
+  }, [activeLocalStream, call.mode, version, isMiniVideo])
 
-  const isAnswered = !call.incoming && (Boolean(call.answeredAt) || call.connectionState === 'connected')
+  // Auto-hide video call HUD controls after 10 seconds of inactivity.
+  const canAutoHideHud = call.mode === 'video' && !call.incoming && !minimized && !inviteOpen && !audioMenuOpen && isAnswered
+  const resetHudTimer = useCallback(() => {
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current)
+      hideTimerRef.current = null
+    }
+    if (!canAutoHideHud) {
+      setHudVisible(true)
+      return
+    }
+    hideTimerRef.current = window.setTimeout(() => {
+      setHudVisible(false)
+    }, 10_000)
+  }, [canAutoHideHud])
+
+  useEffect(() => {
+    if (!canAutoHideHud) {
+      setHudVisible(true)
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current)
+        hideTimerRef.current = null
+      }
+      return undefined
+    }
+    if (hudVisible) resetHudTimer()
+    return () => {
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current)
+        hideTimerRef.current = null
+      }
+    }
+  }, [canAutoHideHud, hudVisible, resetHudTimer])
+
+  const handleStageTap = (event) => {
+    if (minimized || call.mode !== 'video' || call.incoming) return
+    if (event.target.closest('button, input, .call-local-pip, .call-invite-drawer, .call-audio-menu, .call-hud-top, .call-hud-bottom')) return
+    if (audioMenuOpen) { setAudioMenuOpen(false); return }
+    if (inviteOpen) { setInviteOpen(false); return }
+    setHudVisible((prev) => !prev)
+  }
 
   useEffect(() => {
     if (!isAnswered) {
@@ -4177,60 +4238,73 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   }
 
   const expandCall = () => {
-    if (document.pictureInPictureElement) {
-      document.exitPictureInPicture().catch(() => {})
-    }
-    if (remoteRef.current?.webkitPresentationMode === 'picture-in-picture') {
-      try { remoteRef.current.webkitSetPresentationMode('inline') } catch { /* ignore */ }
-    }
-    if (localRef.current?.webkitPresentationMode === 'picture-in-picture') {
-      try { localRef.current.webkitSetPresentationMode('inline') } catch { /* ignore */ }
-    }
-    setNativePip(false)
     setViewMode('full')
+    setHudVisible(true)
   }
 
-  // IMPORTANT: Call requestPictureInPicture synchronously inside the click handler
-  // (no `await` beforehand) so browsers preserve transient user activation.
-  const togglePip = () => {
-    if (call.mode !== 'video') return
-    if (document.pictureInPictureElement || nativePip) {
-      expandCall()
+  const handleMinimize = () => {
+    setAudioMenuOpen(false)
+    setInviteOpen(false)
+    setHudVisible(true)
+    if (call.mode === 'video') {
+      setViewMode('mini-video')
+    } else {
+      setViewMode('bar')
+    }
+  }
+
+  const selectAudioChannel = async (sinkId, fallbackLabel) => {
+    setAudioNotice('')
+    if (sinkId === '__mute__') {
+      if (!call.speakerOff) onToggleSpeaker?.()
+      setAudioMenuOpen(false)
       return
     }
-    const target = remoteHasVideo && remoteRef.current?.tagName === 'VIDEO'
-      ? remoteRef.current
-      : localHasVideo && localRef.current?.tagName === 'VIDEO'
-        ? localRef.current
-        : null
-
-    if (target && document.pictureInPictureEnabled && typeof target.requestPictureInPicture === 'function') {
+    if (call.speakerOff) onToggleSpeaker?.()
+    const audioEl = remoteAudioRef.current
+    if (sinkSupported && audioEl) {
       try {
-        const result = target.requestPictureInPicture()
-        if (result && typeof result.then === 'function') {
-          result
-            .then(() => { setNativePip(true); setViewMode('bar') })
-            .catch(() => { setViewMode('pip-video') })
-        } else {
-          setNativePip(true)
-          setViewMode('bar')
-        }
-        return
+        await audioEl.setSinkId(sinkId)
+        setSelectedSinkId(sinkId)
+        audioEl.play?.().catch(() => {})
+        setAudioMenuOpen(false)
       } catch {
-        setViewMode('pip-video')
-        return
+        setAudioNotice('Could not switch output device in this browser.')
       }
+      return
     }
-    if (target && typeof target.webkitSetPresentationMode === 'function') {
-      try {
-        target.webkitSetPresentationMode('picture-in-picture')
-        setNativePip(true)
-        setViewMode('bar')
-        return
-      } catch { /* fall back to in-app floating video PiP */ }
-    }
-    setViewMode('pip-video')
+    setSelectedSinkId(sinkId)
+    setAudioNotice(`Use your device audio menu to switch to ${fallbackLabel}.`)
   }
+
+  const audioChannels = useMemo(() => {
+    const seen = new Set()
+    const mapped = []
+    for (const dev of audioOutputs) {
+      const id = dev.deviceId || 'default'
+      if (seen.has(id)) continue
+      seen.add(id)
+      const meta = classifyAudioDevice(dev.label, dev.deviceId)
+      const friendly = dev.label?.trim() || (meta.kind === 'earpiece' ? 'Earpiece' : meta.kind === 'bluetooth' ? 'Bluetooth headset' : 'Speaker')
+      mapped.push({ id, label: friendly, short: meta.short, kind: meta.kind, Icon: meta.Icon })
+    }
+    if (!mapped.length) {
+      return [
+        { id: 'default', label: 'Speaker', short: 'Speaker', kind: 'speaker', Icon: Volume2 },
+        { id: 'earpiece', label: 'Earpiece / Handset', short: 'Earpiece', kind: 'earpiece', Icon: Smartphone },
+        { id: 'bluetooth', label: 'Bluetooth headset', short: 'Bluetooth', kind: 'bluetooth', Icon: Bluetooth },
+      ]
+    }
+    // Ensure Earpiece / Speaker / Bluetooth quick options stay discoverable on mobile browsers with generic labels.
+    if (!mapped.some((c) => c.kind === 'earpiece')) {
+      mapped.push({ id: 'earpiece-hint', label: 'Earpiece (device)', short: 'Earpiece', kind: 'earpiece', Icon: Smartphone, hintOnly: true })
+    }
+    return mapped
+  }, [audioOutputs])
+
+  const activeChannel = audioChannels.find((c) => c.id === selectedSinkId) || audioChannels[0]
+  const SpeakerIcon = call.speakerOff ? VolumeX : (activeChannel?.Icon || Volume2)
+  const speakerLabel = call.speakerOff ? 'Muted' : (activeChannel?.short || 'Speaker')
 
   const startDrag = (event) => {
     if (minimized) return
@@ -4248,8 +4322,8 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     if (!dragRef.current) return
     const rect = stageRef.current?.getBoundingClientRect()
     const isDesktop = window.innerWidth >= 821
-    const pipW = isDesktop ? 180 : 116
-    const pipH = isDesktop ? 236 : 156
+    const pipW = isDesktop ? 180 : 112
+    const pipH = isDesktop ? 124 : 150
     const maxW = (rect?.width || window.innerWidth) - pipW
     const maxH = (rect?.height || window.innerHeight) - pipH
     const nextX = dragRef.current.originX + (event.clientX - dragRef.current.startX)
@@ -4277,8 +4351,8 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
   const moveMiniDrag = (event) => {
     if (!miniDragRef.current) return
     const isDesktop = window.innerWidth >= 821
-    const maxX = window.innerWidth - (isDesktop ? 204 : 156)
-    const maxY = window.innerHeight - (isDesktop ? 270 : 216)
+    const maxX = window.innerWidth - (isDesktop ? 312 : 164)
+    const maxY = window.innerHeight - (isDesktop ? 216 : 220)
     const nextX = miniDragRef.current.originX + (event.clientX - miniDragRef.current.startX)
     const nextY = miniDragRef.current.originY + (event.clientY - miniDragRef.current.startY)
     setMiniPos({
@@ -4304,15 +4378,17 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
     ? { left: `${miniPos.x}px`, top: `${miniPos.y}px`, right: 'auto', bottom: 'auto' }
     : undefined
 
-  const posterMode = !remoteHasVideo && !isMiniVideo
+  const posterMode = !remoteHasVideo && !(isMiniVideo && localHasVideo)
   const callerPhoto = call.person?.avatarUrl || ''
   const callerFirst = nameOf(call.person) || 'Caller'
+  const controlsHidden = canAutoHideHud && !hudVisible
 
   const rootClass = [
     'call-fullscreen-overlay',
     posterMode ? 'is-poster' : '',
     isMiniVideo ? 'is-mini-video' : '',
     isMiniPill ? 'is-media-hidden' : '',
+    controlsHidden ? 'is-hud-hidden' : '',
   ].filter(Boolean).join(' ')
 
   return (
@@ -4354,12 +4430,13 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
         role={minimized ? 'region' : 'dialog'}
         aria-modal={!minimized}
         aria-label={`${call.mode} call`}
+        onClick={handleStageTap}
         onPointerDown={startMiniDrag}
         onPointerMove={moveMiniDrag}
         onPointerUp={endMiniDrag}
         onPointerCancel={endMiniDrag}
       >
-        {/* Persistent media stage — never unmounted during PiP/minimize */}
+        {/* Persistent media stage — never unmounted during minimize */}
         <div className="call-fullscreen-stage">
           {/* Dedicated persistent audio element for both voice & video calls */}
           <audio ref={remoteAudioRef} autoPlay playsInline style={{ display: 'none' }} />
@@ -4396,9 +4473,10 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
               'call-local-pip',
               call.cameraOff && !call.sharingScreen ? 'is-off' : '',
               isFrontCam ? 'is-front' : '',
-              isMiniVideo && !remoteHasVideo ? 'is-mini-hero' : '',
-              isMiniVideo && remoteHasVideo ? 'is-mini-hidden' : '',
+              isMiniVideo && !remoteHasVideo && localHasVideo ? 'is-mini-hero' : '',
+              isMiniVideo && (remoteHasVideo || !localHasVideo) ? 'is-mini-hidden' : '',
               !activeLocalStream ? 'is-mini-hidden' : '',
+              controlsHidden ? 'is-hud-hidden' : '',
             ].filter(Boolean).join(' ')}
             style={isMiniVideo ? undefined : { left: `${pipPos.x}px`, top: `${pipPos.y}px` }}
             onPointerDown={startDrag}
@@ -4412,26 +4490,36 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </div>
         )}
 
-        {/* Compact overlays shown ONLY in floating in-app video PiP mode */}
+        {/* Compact draggable floating call window (PC & mobile) */}
         {isMiniVideo && (
           <>
             <div className="call-mini-video-top">
-              <span>{statusText}</span>
+              <span className={isAnswered ? 'is-live' : ''}><i />{statusText}</span>
               <button type="button" className="call-mini-icon-btn" aria-label="Expand call" title="Expand call" onClick={expandCall}>
-                <Maximize2 size={13} />
+                <Maximize2 size={14} />
               </button>
             </div>
             <div className="call-mini-video-bottom">
               <strong>{nameOf(call.person).split(' ')[0]}</strong>
-              <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
-                <PhoneOff size={13} />
-              </button>
+              <div className="call-mini-actions">
+                <button
+                  type="button"
+                  className={`call-mini-icon-btn${call.muted ? ' is-muted' : ''}`}
+                  aria-label={call.muted ? 'Unmute microphone' : 'Mute microphone'}
+                  onClick={() => onToggleTrack('audio')}
+                >
+                  {call.muted ? <MicOff size={13} /> : <Mic size={13} />}
+                </button>
+                <button type="button" className="call-mini-end" aria-label="End call" onClick={onEnd}>
+                  <PhoneOff size={13} />
+                </button>
+              </div>
             </div>
           </>
         )}
 
         {/* Top HUD Bar — minimal icons on poster mode, full identity bar on live video */}
-        {!minimized && !nativePip && (
+        {!minimized && (
           <header className={`call-hud-top${posterMode ? ' is-poster' : ''}`}>
             {!posterMode ? (
               <div className="call-hud-identity">
@@ -4453,20 +4541,9 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
                   className="call-hud-btn"
                   aria-label="Switch camera"
                   title="Switch camera"
-                  onClick={onSwitchCamera}
+                  onClick={() => { resetHudTimer(); onSwitchCamera?.() }}
                 >
                   <SwitchCamera size={18} />
-                </button>
-              )}
-              {call.mode === 'video' && !call.incoming && (
-                <button
-                  type="button"
-                  className={`call-hud-btn${nativePip ? ' active' : ''}`}
-                  aria-label="Picture in Picture"
-                  title="Picture in Picture"
-                  onClick={togglePip}
-                >
-                  <PictureInPicture2 size={18} />
                 </button>
               )}
               <button
@@ -4474,7 +4551,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
                 className="call-hud-btn"
                 aria-label="Minimize call"
                 title="Minimize call"
-                onClick={() => setViewMode('bar')}
+                onClick={handleMinimize}
               >
                 <Minimize2 size={18} />
               </button>
@@ -4483,7 +4560,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
         )}
 
         {/* Contact Poster bold name & status over caller photo */}
-        {!minimized && !nativePip && posterMode && (
+        {!minimized && posterMode && (
           <div className="call-poster-header">
             <span className={`call-poster-status${isAnswered ? ' is-live' : ''}`}>
               <i />
@@ -4499,7 +4576,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </div>
         )}
 
-        {!minimized && !nativePip && (call.participants || []).length > 0 && (
+        {!minimized && (call.participants || []).length > 0 && (
           <div className="call-participants-bar floating">
             {call.participants.map((p) => (
               <span key={p.id} className="call-participant-chip">
@@ -4509,7 +4586,55 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
           </div>
         )}
 
-        {!minimized && !nativePip && inviteOpen && !call.incoming && (
+        {/* Audio Output Channel Switcher (Earpiece / Speaker / Bluetooth / Mute) */}
+        {!minimized && audioMenuOpen && !call.incoming && (
+          <div className="call-audio-menu" role="menu" aria-label="Audio output channel">
+            <div className="call-invite-head">
+              <strong>Audio output</strong>
+              <button type="button" className="icon-btn tiny" onClick={() => setAudioMenuOpen(false)} aria-label="Close audio menu"><X size={15} /></button>
+            </div>
+            <div className="call-audio-list">
+              {audioChannels.map((ch) => {
+                const Icon = ch.Icon
+                const active = !call.speakerOff && selectedSinkId === ch.id
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className={`call-audio-item${active ? ' is-active' : ''}`}
+                    onClick={() => {
+                      if (ch.hintOnly) {
+                        setAudioNotice('Switch to Earpiece in your phone audio/Bluetooth control.')
+                        return
+                      }
+                      selectAudioChannel(ch.id, ch.label)
+                    }}
+                  >
+                    <Icon size={16} />
+                    <span>{ch.label}</span>
+                    {active && <Check size={15} className="call-audio-check" />}
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={Boolean(call.speakerOff)}
+                className={`call-audio-item is-danger${call.speakerOff ? ' is-active' : ''}`}
+                onClick={() => selectAudioChannel('__mute__', 'Muted')}
+              >
+                <VolumeX size={16} />
+                <span>Mute output</span>
+                {call.speakerOff && <Check size={15} className="call-audio-check" />}
+              </button>
+            </div>
+            {audioNotice && <small className="call-audio-note">{audioNotice}</small>}
+          </div>
+        )}
+
+        {!minimized && inviteOpen && !call.incoming && (
           <div className="call-invite-drawer floating">
             <div className="call-invite-head">
               <strong>Add people to call</strong>
@@ -4540,7 +4665,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
         )}
 
         {/* Floating bottom controls — poster circular buttons or live-video dock */}
-        {!minimized && !nativePip && (
+        {!minimized && (
           <footer className={`call-hud-bottom${posterMode ? ' is-poster' : ''}`}>
             <div className={`call-controls-dock${posterMode ? ' is-poster' : ''}${call.incoming ? ' is-incoming' : ''}`}>
               {call.incoming ? (
@@ -4558,30 +4683,32 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
                 <>
                   <button
                     type="button"
-                    className={`call-ctrl-btn${!call.speakerOff ? ' is-speaker-on' : ' active'}`}
-                    aria-label={call.speakerOff ? 'Turn speaker on' : 'Mute speaker'}
+                    className={`call-ctrl-btn${audioMenuOpen ? ' sharing' : !call.speakerOff ? ' is-speaker-on' : ' active'}`}
+                    aria-label="Audio output channel"
+                    aria-expanded={audioMenuOpen}
                     onClick={() => {
-                      const audioEl = remoteAudioRef.current
-                      if (audioEl && call.speakerOff) audioEl.play?.().catch(() => {})
-                      onToggleSpeaker?.()
+                      resetHudTimer()
+                      setInviteOpen(false)
+                      setAudioNotice('')
+                      setAudioMenuOpen((v) => !v)
                     }}
                   >
-                    <span className="call-ctrl-circle">{call.speakerOff ? <VolumeX size={20} /> : <Volume2 size={20} />}</span>
-                    <small>{call.speakerOff ? 'Muted out' : 'Speaker'}</small>
+                    <span className="call-ctrl-circle"><SpeakerIcon size={20} /></span>
+                    <small>{speakerLabel}</small>
                   </button>
-                  <button type="button" className={`call-ctrl-btn${call.cameraOff ? ' active' : ''}`} onClick={() => onToggleTrack('video')}>
+                  <button type="button" className={`call-ctrl-btn${call.cameraOff ? ' active' : ''}`} onClick={() => { resetHudTimer(); onToggleTrack('video') }}>
                     <span className="call-ctrl-circle">{call.cameraOff ? <VideoOff size={20} /> : <Video size={20} />}</span>
                     <small>{call.mode === 'voice' ? 'Video' : call.cameraOff ? 'Cam off' : 'Cam on'}</small>
                   </button>
-                  <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => onToggleTrack('audio')}>
+                  <button type="button" className={`call-ctrl-btn${call.muted ? ' active' : ''}`} onClick={() => { resetHudTimer(); onToggleTrack('audio') }}>
                     <span className="call-ctrl-circle">{call.muted ? <MicOff size={20} /> : <Mic size={20} />}</span>
                     <small>{call.muted ? 'Unmute' : 'Mute'}</small>
                   </button>
-                  <button type="button" className={`call-ctrl-btn${call.sharingScreen ? ' sharing' : ''}`} onClick={onToggleScreenShare}>
+                  <button type="button" className={`call-ctrl-btn${call.sharingScreen ? ' sharing' : ''}`} onClick={() => { resetHudTimer(); onToggleScreenShare() }}>
                     <span className="call-ctrl-circle">{call.sharingScreen ? <MonitorOff size={20} /> : <MonitorUp size={20} />}</span>
                     <small>{call.sharingScreen ? 'Stop' : 'Share'}</small>
                   </button>
-                  <button type="button" className={`call-ctrl-btn${inviteOpen ? ' sharing' : ''}`} onClick={() => setInviteOpen((v) => !v)}>
+                  <button type="button" className={`call-ctrl-btn${inviteOpen ? ' sharing' : ''}`} onClick={() => { resetHudTimer(); setAudioMenuOpen(false); setInviteOpen((v) => !v) }}>
                     <span className="call-ctrl-circle"><UserPlus size={20} /></span>
                     <small>Add</small>
                   </button>
