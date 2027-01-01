@@ -977,29 +977,6 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     }
   }
 
-  const requestFriend = async (personId) => {
-    const id = pairId(user.uid, personId)
-    const existingLocal = friendRequests.find((r) => r.id === id)
-    if (existingLocal) {
-      if (existingLocal.status === 'accepted') { onFlash('You are already following each other.'); return }
-      if (existingLocal.addresseeId === user.uid) {
-        await acceptFriend(existingLocal)
-        return
-      }
-      onFlash('Follow request already sent.'); return
-    }
-    const optimistic = { id, requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: Timestamp.now() }
-    setFriendRequests((rows) => [...rows.filter((r) => r.id !== id), optimistic])
-    onFlash(`Follow request sent to ${nameOf(profileMap.get(personId))}.`)
-    try {
-      await setDoc(doc(db, 'friendRequests', id), { requesterId: user.uid, addresseeId: personId, status: 'pending', createdAt: serverTimestamp() })
-      pushNotification(personId, 'follow_request', `${nameOf(profile)} requested to follow you`, '', 'user', user.uid)
-    } catch (error) {
-      setFriendRequests((rows) => rows.filter((r) => r.id !== id))
-      onFlash(friendlyError(error), 'error')
-    }
-  }
-
   const acceptFriend = async (request) => {
     const prev = friendRequests
     setFriendRequests((rows) => rows.map((r) => r.id === request.id ? { ...r, status: 'accepted' } : r))
@@ -1152,7 +1129,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
 
   const openChat = async (person) => {
     if (!person) return
-    if (!acceptedFriends.includes(person.id)) { onFlash('Become friends before starting a private chat.'); return }
+    if (!mutualIds.includes(person.id)) { onFlash('Follow each other before starting a private chat.', 'error'); return }
     const conv = await ensureConversation(person)
     if (!conv) return
     if (hiddenConvIds.includes(conv.id)) {
@@ -1231,7 +1208,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   }
 
   const startCall = async (person, mode) => {
-    if (!acceptedFriends.includes(person.id)) { onFlash('Add this person as a friend before calling.'); return }
+    if (!mutualIds.includes(person.id)) { onFlash('Follow each other before starting a call.', 'error'); return }
     if (!navigator.mediaDevices?.getUserMedia) { onFlash('Calls require a modern browser over HTTPS or localhost.', 'error'); return }
     try {
       const conv = await ensureConversation(person)
@@ -1528,7 +1505,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
         return
       }
       const person = n.actorId ? profileMap.get(n.actorId) : null
-      if (person && acceptedFriends.includes(person.id)) {
+      if (person && mutualIds.includes(person.id)) {
         await openChat(person)
         return
       }
@@ -1879,8 +1856,9 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
                   profiles={searchMatches.filter((p) => p.id !== user.uid && !blockedIds.has(p.id))}
                   posts={posts.filter((p) => !blockedIds.has(p.userId) && (p.body || '').toLowerCase().includes(search.trim().toLowerCase()))}
                   onNavigate={onNavigate}
-                  onRequest={requestFriend}
-                  accepted={acceptedFriends}
+                  onToggleFollow={toggleFollow}
+                  myFollows={myFollows}
+                  myFollowerIds={myFollowerIds}
                 />
               )}
 
@@ -2838,7 +2816,9 @@ function FollowersView({
   )
 }
 
-function SearchView({ search, setSearch, profiles, posts, onNavigate, onRequest, accepted }) {
+function SearchView({ search, setSearch, profiles, posts, onNavigate, onToggleFollow, myFollows = [], myFollowerIds = [] }) {
+  const followByTarget = new Map(myFollows.map((f) => [f.followingId, f.status]))
+  const followerSet = new Set(myFollowerIds)
   return (
     <div className="stack-page search-view-page">
       <div className="page-heading search-desktop-heading"><div><span className="eyebrow">DISCOVER</span><h1>Search</h1></div></div>
@@ -2853,17 +2833,28 @@ function SearchView({ search, setSearch, profiles, posts, onNavigate, onRequest,
       </label>
       <h3>People ({profiles.length})</h3>
       <div className="people-grid">
-        {profiles.map((p) => (
-          <div className="card list-row" key={p.id}>
-            <Avatar profile={p} />
-            <div className="row-copy"><strong>{nameOf(p)}</strong><small>@{p.username}</small></div>
-            {accepted.includes(p.id) ? (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate(`/profile/${p.id}`)}>View</button>
-            ) : (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => onRequest(p.id)}>Add</button>
-            )}
-          </div>
-        ))}
+        {profiles.map((p) => {
+          const status = followByTarget.get(p.id)
+          const followsYou = followerSet.has(p.id)
+          return (
+            <div className="card list-row" key={p.id}>
+              <button type="button" className="avatar-btn" onClick={() => onNavigate(`/profile/${p.id}`)}>
+                <Avatar profile={p} />
+              </button>
+              <div className="row-copy click" onClick={() => onNavigate(`/profile/${p.id}`)}>
+                <strong>{nameOf(p)}</strong>
+                <small>@{p.username}{p.isPrivate ? ' · 🔒 Private' : ''}</small>
+              </div>
+              {status === 'accepted' ? (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onToggleFollow?.(p)}>Following</button>
+              ) : status === 'pending' ? (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => onToggleFollow?.(p)}>Requested</button>
+              ) : (
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => onToggleFollow?.(p)}>{followsYou ? 'Follow back' : 'Follow'}</button>
+              )}
+            </div>
+          )
+        })}
       </div>
       {search.trim() && (
         <>
@@ -3449,7 +3440,7 @@ function MessagesView({
 function CallsView({ friends, onCall, onNavigate }) {
   return (
     <div className="stack-page">
-      <div className="page-heading"><div><span className="eyebrow">WEBRTC VOICE &amp; VIDEO</span><h1>Calls</h1><p>Direct browser-to-browser calls with your accepted friends.</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">WEBRTC VOICE &amp; VIDEO</span><h1>Calls</h1><p>Direct browser-to-browser calls with your mutual followers.</p></div></div>
       <div className="card call-banner">
         <div>
           <h2>Better said live.</h2>
@@ -4871,7 +4862,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
               className="call-invite-search"
               value={inviteQuery}
               onChange={(e) => setInviteQuery(e.target.value)}
-              placeholder="Search friends…"
+              placeholder="Search followers…"
             />
             <div className="call-invite-list">
               {invitableFriends.map((f) => {
@@ -4886,7 +4877,7 @@ function CallModal({ call, friends = [], onAccept, onEnd, onToggleTrack, onToggl
                   </div>
                 )
               })}
-              {!invitableFriends.length && <p className="muted-note center">No friends available to invite.</p>}
+              {!invitableFriends.length && <p className="muted-note center">No mutual followers available to invite.</p>}
             </div>
           </div>
         )}
