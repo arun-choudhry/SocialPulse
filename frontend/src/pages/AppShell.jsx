@@ -17,9 +17,9 @@ import {
 import { uploadCloudinaryFile } from '../lib/cloudinary'
 import { apiRequest } from '../lib/api'
 import {
-  getDeviceNotificationPermission, isDeviceNotificationEnabled, registerNotificationServiceWorker,
-  requestDeviceNotificationPermission, sendTestDeviceNotification, setDeviceNotificationEnabled,
-  showDeviceNotification,
+  getDeviceNotificationPermission, isDeviceNotificationEnabled, isDeviceNotificationSupported,
+  registerNotificationServiceWorker, requestDeviceNotificationPermission,
+  sendTestDeviceNotification, setDeviceNotificationEnabled, showDeviceNotification,
 } from '../lib/deviceNotifications'
 import {
   asProfile, COMMENT_PAGE_SIZE, dateLabel, emojiFor, FEED_PAGE_SIZE, friendlyError,
@@ -430,6 +430,58 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     return () => window.removeEventListener('socialpulse:ptr-refresh', onPullRefresh)
   }, [loadData])
 
+  // Ask for notification permission automatically on first start (web/PWA & fallback on first tap).
+  useEffect(() => {
+    if (!isDeviceNotificationSupported()) return undefined
+    const promptKey = 'socialpulse.notifPrompted'
+    const alreadyPrompted = (() => {
+      try { return window.localStorage.getItem(promptKey) === '1' } catch { return false }
+    })()
+    if (alreadyPrompted) return undefined
+    if (getDeviceNotificationPermission() !== 'default') {
+      try { window.localStorage.setItem(promptKey, '1') } catch { /* ignore */ }
+      return undefined
+    }
+
+    let cancelled = false
+    const markPrompted = () => {
+      try { window.localStorage.setItem(promptKey, '1') } catch { /* ignore */ }
+    }
+    const removeGestureListeners = () => {
+      window.removeEventListener('pointerdown', onFirstGesture)
+      window.removeEventListener('keydown', onFirstGesture)
+    }
+    const onFirstGesture = () => {
+      removeGestureListeners()
+      if (cancelled || getDeviceNotificationPermission() !== 'default') return
+      markPrompted()
+      requestDeviceNotificationPermission().catch(() => {})
+    }
+
+    // Wait briefly after initial load so the prompt doesn't block auth/feed rendering.
+    const timer = window.setTimeout(() => {
+      if (cancelled || getDeviceNotificationPermission() !== 'default') return
+      requestDeviceNotificationPermission()
+        .then((res) => {
+          if (res?.permission && res.permission !== 'default') {
+            markPrompted()
+            removeGestureListeners()
+          }
+        })
+        .catch(() => {})
+    }, 900)
+
+    // Some mobile browsers require a user gesture before showing the permission prompt.
+    window.addEventListener('pointerdown', onFirstGesture, { passive: true, once: true })
+    window.addEventListener('keydown', onFirstGesture, { once: true })
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      removeGestureListeners()
+    }
+  }, [])
+
   // Periodic background refresh for notifications & unread message counts (visibility-aware)
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -592,13 +644,11 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     return unsub
   }, [activeConversation?.id, page, markMessagesRead])
 
-  // WebRTC Calls — bundled ICE gathering, fallback STUNs, optional TURN, smooth constraints
+  // WebRTC Calls — fast parallel setup, focused signaling polling, smart ICE bundling
   const buildRtcConfig = () => {
     const iceServers = [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
       { urls: 'stun:stun.cloudflare.com:3478' },
-      { urls: 'stun:global.stun.twilio.com:3478' },
     ]
     const turnUrl = import.meta.env.VITE_TURN_URL
     if (turnUrl) {
@@ -608,29 +658,40 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
         ...(import.meta.env.VITE_TURN_CREDENTIAL ? { credential: import.meta.env.VITE_TURN_CREDENTIAL } : {}),
       })
     }
-    return { iceServers, iceCandidatePoolSize: 4 }
+    return { iceServers, iceCandidatePoolSize: 6 }
   }
 
   const getCallMediaConstraints = (mode) => ({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     video: mode === 'video'
-      ? { width: { ideal: 640, max: 1280 }, height: { ideal: 480, max: 720 }, frameRate: { ideal: 24, max: 30 } }
+      ? { width: { ideal: 640, max: 960 }, height: { ideal: 480, max: 720 }, frameRate: { ideal: 24, max: 30 } }
       : false,
   })
 
-  const waitForIceGathering = (pc, maxMs = 450) => new Promise((resolve) => {
+  const waitForIceGathering = (pc, maxMs = 350) => new Promise((resolve) => {
     if (pc.iceGatheringState === 'complete') { resolve(); return }
     let settled = false
+    let srflxTimer = null
     const done = () => {
       if (settled) return
       settled = true
       pc.removeEventListener('icegatheringstatechange', onState)
+      pc.removeEventListener('icecandidate', onCandidate)
       window.clearTimeout(timer)
+      if (srflxTimer) window.clearTimeout(srflxTimer)
       resolve()
     }
     const onState = () => { if (pc.iceGatheringState === 'complete') done() }
+    const onCandidate = (event) => {
+      if (!event.candidate) { done(); return }
+      // Resolve shortly after the first public STUN candidate arrives instead of waiting for all servers.
+      if (!srflxTimer && (event.candidate.type === 'srflx' || event.candidate.type === 'relay')) {
+        srflxTimer = window.setTimeout(done, 110)
+      }
+    }
     const timer = window.setTimeout(done, maxMs)
     pc.addEventListener('icegatheringstatechange', onState)
+    pc.addEventListener('icecandidate', onCandidate)
   })
 
   const sendSignal = useCallback(async (conversationId, payload) => {
@@ -640,22 +701,27 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     const pc = new RTCPeerConnection(buildRtcConfig())
     const remoteStream = new MediaStream()
     let trickleSent = 0
+    let restartTimer = null
     remoteStreamRef.current = remoteStream
     pc.ontrack = (event) => {
       const incomingTracks = event.streams?.[0]?.getTracks?.() || []
       const allTracks = incomingTracks.length ? incomingTracks : (event.track ? [event.track] : [])
+      let added = false
       allTracks.forEach((track) => {
         track.enabled = true
         if (!remoteStream.getTracks().some((t) => t.id === track.id)) {
           remoteStream.addTrack(track)
+          added = true
         }
       })
-      setCall((c) => c ? { ...c, remoteStream, ...(remoteStream.getTracks().length ? { answeredAt: c.answeredAt || Date.now() } : {}) } : c)
-      setCallVersion((v) => v + 1)
+      if (added) {
+        setCall((c) => c ? { ...c, remoteStream, answeredAt: c.answeredAt || Date.now() } : c)
+        setCallVersion((v) => v + 1)
+      }
     }
     pc.onicecandidate = (event) => {
-      // Primary candidates are embedded inside the offer/answer SDP; only trickle a few late ones.
-      if (event.candidate && pc.localDescription && trickleSent < 6) {
+      // Bundle primary candidates inside SDP; trickle extra candidates (e.g. mobile NATs/relay).
+      if (event.candidate && pc.localDescription && trickleSent < 16) {
         trickleSent += 1
         sendSignal(conversationId, { type: 'ice', callId, from: user.uid, to: otherUserId, candidate: event.candidate.toJSON() }).catch(() => {})
       }
@@ -663,18 +729,36 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     pc.oniceconnectionstatechange = () => {
       const ice = pc.iceConnectionState
       if (ice === 'connected' || ice === 'completed') {
+        if (restartTimer) { window.clearTimeout(restartTimer); restartTimer = null }
+        window.__socialPulseCallConnected = true
         setCall((c) => c ? { ...c, connectionState: 'connected', answeredAt: c.answeredAt || Date.now() } : c)
       } else if (ice === 'disconnected') {
-        pc.restartIce?.()
+        window.__socialPulseCallConnected = false
+        if (!restartTimer) {
+          restartTimer = window.setTimeout(() => {
+            restartTimer = null
+            if (pc.iceConnectionState === 'disconnected') pc.restartIce?.()
+          }, 2500)
+        }
       } else if (ice === 'failed') {
+        if (restartTimer) { window.clearTimeout(restartTimer); restartTimer = null }
+        window.__socialPulseCallConnected = false
         setCall((c) => c ? { ...c, connectionState: 'failed' } : c)
       }
     }
-    pc.onconnectionstatechange = () => setCall((c) => c ? {
-      ...c,
-      connectionState: pc.connectionState,
-      ...(pc.connectionState === 'connected' ? { answeredAt: c.answeredAt || Date.now() } : {}),
-    } : c)
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'connected') {
+        window.__socialPulseCallConnected = true
+      } else if (pc.connectionState === 'closed' || pc.connectionState === 'failed') {
+        if (restartTimer) { window.clearTimeout(restartTimer); restartTimer = null }
+        window.__socialPulseCallConnected = false
+      }
+      setCall((c) => c ? {
+        ...c,
+        connectionState: pc.connectionState,
+        ...(pc.connectionState === 'connected' ? { answeredAt: c.answeredAt || Date.now() } : {}),
+      } : c)
+    }
     peerRef.current = pc
     setCall((c) => c ? { ...c, mode, conversationId, otherUserId, localStream: localStreamRef.current, remoteStream } : c)
     return pc
@@ -733,6 +817,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     localStreamRef.current?.getTracks().forEach((t) => t.stop()); localStreamRef.current = null
     remoteStreamRef.current?.getTracks().forEach((t) => t.stop()); remoteStreamRef.current = null
     window.__socialPulseCallActive = false
+    window.__socialPulseActiveCallConvId = ''
+    window.__socialPulseCallConnected = false
     callRef.current = null; setCall(null)
   }, [sendSignal, user.uid, pushNotification])
 
@@ -757,6 +843,8 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
             const created = timestampDate(payload.createdAt)
             if (current || (created && Date.now() - created.getTime() > 90_000)) return
             const caller = profileMapRef.current.get(payload.from)
+            window.__socialPulseActiveCallConvId = conversation.id
+            window.__socialPulseCallConnected = false
             setCall({ incoming: true, callId: payload.callId, mode: payload.mode, conversationId: conversation.id, otherUserId: payload.from, person: caller, offer: payload.description, pendingIce: pendingIceRef.current.get(payload.callId) || [], connectionState: 'ringing' })
             pendingIceRef.current.delete(payload.callId)
             showDeviceNotification({
@@ -1225,21 +1313,31 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
   const startCall = async (person, mode) => {
     if (!mutualIds.includes(person.id)) { onFlash('Follow each other before starting a call.', 'error'); return }
     if (!navigator.mediaDevices?.getUserMedia) { onFlash('Calls require a modern browser over HTTPS or localhost.', 'error'); return }
+    if (callRef.current) finishCall()
+    const callId = crypto.randomUUID()
+    const optimisticConvId = pairId(user.uid, person.id)
+    window.__socialPulseCallActive = true
+    window.__socialPulseActiveCallConvId = optimisticConvId
+    window.__socialPulseCallConnected = false
+    // Show CallModal instantly before waiting for conversation lookup & camera/mic startup.
+    setCall({ callId, mode, conversationId: optimisticConvId, otherUserId: person.id, person, localStream: null, connectionState: 'calling', outgoing: true, speakerOff: false })
     try {
-      const conv = await ensureConversation(person)
-      if (!conv) return
-      if (callRef.current) finishCall()
-      const stream = await navigator.mediaDevices.getUserMedia(getCallMediaConstraints(mode))
-      const callId = crypto.randomUUID()
+      // Run conversation check and camera/mic permission in parallel to cut call setup lag dramatically.
+      const [conv, stream] = await Promise.all([
+        ensureConversation(person),
+        navigator.mediaDevices.getUserMedia(getCallMediaConstraints(mode)),
+      ])
+      if (!conv || callRef.current?.callId !== callId) { stream.getTracks().forEach((t) => t.stop()); if (!conv) finishCall(false); return }
+      stream.getVideoTracks().forEach((t) => { try { t.contentHint = 'motion' } catch { /* ignore */ } })
       localStreamRef.current = stream
-      window.__socialPulseCallActive = true
+      window.__socialPulseActiveCallConvId = conv.id
       window.dispatchEvent(new Event('socialpulse:call-wake'))
-      setCall({ callId, mode, conversationId: conv.id, otherUserId: person.id, person, localStream: stream, connectionState: 'calling', outgoing: true, speakerOff: false })
+      setCall((c) => c && c.callId === callId ? { ...c, conversationId: conv.id, localStream: stream } : c)
       const pc = makePeer(conv.id, person.id, callId, mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       const offer = await pc.createOffer()
       await pc.setLocalDescription(offer)
-      await waitForIceGathering(pc, 450)
+      await waitForIceGathering(pc, 350)
       await sendSignal(conv.id, { type: 'offer', callId, mode, from: user.uid, to: person.id, description: pc.localDescription.toJSON() })
       window.dispatchEvent(new Event('socialpulse:call-wake'))
       setActiveConversation(conv); onNavigate('/messages')
@@ -1250,11 +1348,16 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     const incoming = callRef.current
     if (!incoming?.incoming) return
     try {
-      const stream = await navigator.mediaDevices.getUserMedia(getCallMediaConstraints(incoming.mode))
-      localStreamRef.current = stream
       window.__socialPulseCallActive = true
+      window.__socialPulseActiveCallConvId = incoming.conversationId
+      window.__socialPulseCallConnected = false
+      setCall((c) => ({ ...c, incoming: false, connectionState: 'connecting', answeredAt: c.answeredAt || Date.now(), speakerOff: false }))
+      const stream = await navigator.mediaDevices.getUserMedia(getCallMediaConstraints(incoming.mode))
+      if (callRef.current?.callId !== incoming.callId) { stream.getTracks().forEach((t) => t.stop()); return }
+      stream.getVideoTracks().forEach((t) => { try { t.contentHint = 'motion' } catch { /* ignore */ } })
+      localStreamRef.current = stream
       window.dispatchEvent(new Event('socialpulse:call-wake'))
-      setCall((c) => ({ ...c, incoming: false, localStream: stream, connectionState: 'connecting', answeredAt: c.answeredAt || Date.now(), speakerOff: false }))
+      setCall((c) => c ? { ...c, localStream: stream } : c)
       const pc = makePeer(incoming.conversationId, incoming.otherUserId, incoming.callId, incoming.mode)
       stream.getTracks().forEach((t) => pc.addTrack(t, stream))
       await pc.setRemoteDescription(incoming.offer)
@@ -1264,7 +1367,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
       pendingIceRef.current.delete(incoming.callId)
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
-      await waitForIceGathering(pc, 450)
+      await waitForIceGathering(pc, 350)
       await sendSignal(incoming.conversationId, { type: 'answer', callId: incoming.callId, from: user.uid, to: incoming.otherUserId, description: pc.localDescription.toJSON() })
       window.dispatchEvent(new Event('socialpulse:call-wake'))
     } catch (error) { finishCall(); onFlash(friendlyError(error), 'error') }

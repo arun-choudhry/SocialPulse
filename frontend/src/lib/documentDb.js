@@ -153,12 +153,21 @@ export function onSnapshot(reference, next, error) {
 
   const isSignal = reference.path?.includes('/signals')
   const isMessage = reference.path?.includes('/messages')
+  const convId = isSignal ? reference.path?.split('/')[1] : ''
 
   const getInterval = () => {
     const inCall = Boolean(window.__socialPulseCallActive)
-    if (isSignal) return inCall ? 500 : 3500
-    if (isMessage) return inCall ? 6000 : 3000
-    return inCall ? 30000 : 12000
+    const activeConv = window.__socialPulseActiveCallConvId || ''
+    const callConnected = Boolean(window.__socialPulseCallConnected)
+    if (isSignal) {
+      if (inCall && activeConv) {
+        if (convId === activeConv) return callConnected ? 2500 : 400
+        return 15000
+      }
+      return inCall ? 1500 : 3000
+    }
+    if (isMessage) return inCall ? 12000 : 3000
+    return inCall ? 45000 : 12000
   }
 
   const scheduleNext = () => {
