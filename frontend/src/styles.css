@@ -168,7 +168,7 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 
 /* Landing Page */
 .landing-shell { min-height: 100vh; display: flex; flex-direction: column; background: radial-gradient(circle at 12% 8%, var(--accent-soft) 0%, transparent 42%), var(--bg); }
-.landing-header { max-width: 1180px; width: 100%; margin: 0 auto; padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.landing-header { max-width: 1180px; width: 100%; margin: 0 auto; padding: calc(20px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) 20px calc(24px + env(safe-area-inset-left)); display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .landing-nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .landing-main { max-width: 1180px; width: 100%; margin: 0 auto; padding: 56px 24px 72px; flex: 1; }
 .landing-hero { max-width: 720px; margin: 0 auto 60px; text-align: center; }
@@ -190,7 +190,7 @@ code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 0.85em; 
 .footer-links button:hover { color: var(--accent); }
 
 /* Auth */
-.auth-screen { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: radial-gradient(circle at 15% 15%, var(--accent-soft), transparent 40%), var(--bg); }
+.auth-screen { min-height: 100dvh; display: grid; place-items: center; padding: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left)); background: radial-gradient(circle at 15% 15%, var(--accent-soft), transparent 40%), var(--bg); }
 .auth-layout { display: grid; grid-template-columns: 1.05fr 1fr; width: min(980px, 100%); overflow: hidden; box-shadow: var(--shadow-lg); }
 .auth-story { padding: 40px; color: #fff; background: linear-gradient(145deg, #32245a 0%, #5c43b8 60%, #7d63df 100%); display: flex; flex-direction: column; gap: 28px; }
 .auth-story .brand, .auth-story .eyebrow { color: #fff; }
@@ -232,7 +232,7 @@ body.has-call-banner::before {
   padding-top: var(--call-banner-offset);
   transition: padding-top 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.topbar { position: sticky; top: var(--call-banner-offset); z-index: 30; height: 68px; background: var(--surface); border-bottom: 1px solid var(--line); padding: 0 24px; display: grid; grid-template-columns: 230px minmax(220px, 460px) 1fr; align-items: center; gap: 20px; transition: top 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
+.topbar { position: sticky; top: var(--call-banner-offset); z-index: 30; height: calc(68px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) calc(24px + env(safe-area-inset-right)) 0 calc(24px + env(safe-area-inset-left)); background: var(--surface); border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 230px minmax(220px, 460px) 1fr; align-items: center; gap: 20px; transition: top 0.28s cubic-bezier(0.22, 1, 0.36, 1); }
 .topbar-left { display: flex; align-items: center; gap: 8px; }
 .mobile-menu-btn { display: none; }
 .search-wrap { position: relative; height: 42px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid transparent; color: var(--muted); }
@@ -2385,6 +2385,54 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 
 /* Reduced Motion Accessibility & Battery Savings */
+/* Native Android APK minimal welcome screen */
+.app-welcome-shell {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: calc(32px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
+  background: radial-gradient(circle at 50% 24%, var(--accent-soft) 0%, transparent 56%), var(--bg);
+}
+
+.app-welcome-card {
+  width: min(320px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  text-align: center;
+}
+
+.app-welcome-wordmark {
+  font-family: 'Manrope', 'DM Sans', system-ui, sans-serif;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  line-height: 1;
+  margin-bottom: 18px;
+}
+
+.app-welcome-wordmark span,
+.app-welcome-wordmark i {
+  color: var(--accent);
+  font-style: normal;
+}
+
+.app-welcome-actions {
+  width: 100%;
+  display: grid;
+  gap: 12px;
+}
+
+.app-welcome-actions .btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 50px;
+  border-radius: 14px;
+  font-size: 16px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

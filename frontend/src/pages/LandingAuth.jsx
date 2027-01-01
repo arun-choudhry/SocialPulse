@@ -11,10 +11,31 @@ import { apiRequest } from '../lib/api'
 import { db, doc, serverTimestamp, setDoc } from '../lib/documentDb'
 import { friendlyError, isStrongPassword, normalizeDisplayName } from '../lib/utils'
 import { Brand, BrandLogoMark } from '../components/UI'
+import { isNativeAndroid } from '../lib/native'
 
 export function LandingPage({ onNavigate }) {
   // Pre-warm the API server while the user reads or prepares to sign in.
   useEffect(() => { apiRequest('/api/auth/health').catch(() => {}) }, [])
+
+  // In the native Android APK, show a clean minimal welcome screen: only logo + Login / Sign up.
+  if (isNativeAndroid()) {
+    return (
+      <div className="app-welcome-shell">
+        <div className="app-welcome-card">
+          <BrandLogoMark size={92} className="hero-logo-mark" />
+          <div className="app-welcome-wordmark">social<span>pulse</span><i>.</i></div>
+          <div className="app-welcome-actions">
+            <button type="button" className="btn btn-primary btn-lg" onClick={() => onNavigate('/login')}>
+              Log in
+            </button>
+            <button type="button" className="btn btn-secondary btn-lg" onClick={() => onNavigate('/register')}>
+              Sign up
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
   const features = [
     { icon: Users, title: 'Real-circle feeds', text: 'Share photos, GIFs, stories, and short reels with visibility controls for Public, Friends, or Private.' },
     { icon: MessageCircle, title: 'Private messaging & calls', text: 'Instant friend-only chat with read receipts, unread badges, view-once photos, and direct WebRTC voice/video calls.' },
