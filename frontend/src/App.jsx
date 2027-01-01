@@ -3,6 +3,7 @@ import { ShieldCheck } from 'lucide-react'
 import { apiConfigured, auth, onAuthStateChanged } from './lib/auth'
 import { useRouter } from './lib/router'
 import { Brand, ErrorBoundary, Toast } from './components/UI'
+import { PullToRefresh } from './components/PullToRefresh'
 import { AuthPage, LandingPage } from './pages/LandingAuth'
 import { AppShell } from './pages/AppShell'
 import { hideNativeSplashScreen, registerNativeBackButton, syncNativeStatusBar } from './lib/native'
@@ -176,6 +177,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      <PullToRefresh />
       <Suspense fallback={<PageFallback />}>{content}</Suspense>
       <Toast message={toast?.message} type={toast?.type} onClose={() => setToast(null)} />
     </ErrorBoundary>

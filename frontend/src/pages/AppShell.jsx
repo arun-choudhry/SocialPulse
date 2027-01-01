@@ -415,6 +415,21 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
 
   useEffect(() => { loadData(true) }, [loadData])
 
+  // Global swipe-down pull-to-refresh: reload all live data smoothly without losing route/state.
+  useEffect(() => {
+    const onPullRefresh = (event) => {
+      event.preventDefault()
+      setFollowVersion((v) => v + 1)
+      Promise.resolve(loadData(false))
+        .catch(() => {})
+        .finally(() => {
+          event.detail?.done?.()
+        })
+    }
+    window.addEventListener('socialpulse:ptr-refresh', onPullRefresh)
+    return () => window.removeEventListener('socialpulse:ptr-refresh', onPullRefresh)
+  }, [loadData])
+
   // Periodic background refresh for notifications & unread message counts (visibility-aware)
   useEffect(() => {
     const timer = window.setInterval(() => {

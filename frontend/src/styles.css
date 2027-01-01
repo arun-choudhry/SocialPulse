@@ -3063,3 +3063,71 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   color: var(--muted);
   line-height: 1.45;
 }
+
+/* Global swipe-down pull-to-refresh indicator */
+html, body {
+  overscroll-behavior-y: contain;
+}
+
+.ptr-indicator {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 1600;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.ptr-indicator.is-visible {
+  opacity: 1;
+}
+
+.ptr-pill {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid color-mix(in srgb, var(--line) 80%, rgba(255, 255, 255, 0.22));
+  box-shadow: 0 8px 24px rgba(10, 8, 24, 0.22);
+  color: var(--accent, var(--primary, #6d4aff));
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ptr-pill svg {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ptr-indicator.is-ready .ptr-pill,
+.ptr-indicator.is-refreshing .ptr-pill {
+  background: var(--accent, var(--primary, #6d4aff));
+  color: #ffffff;
+  border-color: transparent;
+  box-shadow: 0 10px 26px rgba(109, 74, 255, 0.38);
+}
+
+.ptr-spin {
+  animation: ptr-rotate 0.72s linear infinite;
+}
+
+@keyframes ptr-rotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ptr-indicator,
+  .ptr-pill,
+  .ptr-pill svg {
+    transition: none;
+  }
+  .ptr-spin {
+    animation-duration: 1.6s;
+  }
+}
