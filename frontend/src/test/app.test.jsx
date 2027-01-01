@@ -6,6 +6,7 @@ import { LandingPage, AuthPage } from '../pages/LandingAuth'
 import { ConfirmModal } from '../components/UI'
 import { PrivacyPolicyPage, GrievancePage } from '../components/LegalPages'
 import { ReportModal } from '../components/ReportModal'
+import { PullToRefresh } from '../components/PullToRefresh'
 
 describe('Security & Validation Utilities', () => {
   it('enforces strong passwords', () => {
@@ -80,5 +81,25 @@ describe('Authentication & Modals', () => {
     expect(screen.getByText(/Report post/i)).toBeInTheDocument()
     expect(screen.getByRole('combobox')).toBeInTheDocument()
     expect(screen.getByText(/Harassment or bullying/i)).toBeInTheDocument()
+  })
+
+  it('triggers socialpulse:ptr-refresh when swiping down at top of page', () => {
+    let fired = 0
+    const handler = (event) => {
+      fired += 1
+      event.preventDefault()
+      event.detail.done()
+    }
+    window.addEventListener('socialpulse:ptr-refresh', handler)
+    const { container } = render(<PullToRefresh />)
+
+    fireEvent.touchStart(document.body, { touches: [{ clientX: 120, clientY: 100 }] })
+    fireEvent.touchMove(document.body, { touches: [{ clientX: 120, clientY: 200 }] })
+    expect(container.querySelector('.ptr-indicator')).toHaveClass('is-visible', 'is-ready')
+
+    fireEvent.touchEnd(document.body)
+    expect(fired).toBe(1)
+    expect(container.querySelector('.ptr-indicator')).toHaveClass('is-refreshing')
+    window.removeEventListener('socialpulse:ptr-refresh', handler)
   })
 })

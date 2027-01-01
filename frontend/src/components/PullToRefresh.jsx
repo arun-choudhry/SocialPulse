@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
 
-const PULL_THRESHOLD = 62
-const MAX_PULL = 96
+const PULL_THRESHOLD = 46
+const MAX_PULL = 88
 const EXCLUDED_SELECTOR = [
   'input',
   'textarea',
@@ -41,6 +41,7 @@ export function PullToRefresh() {
   const trackingRef = useRef(false)
   const pullingRef = useRef(false)
   const pullValueRef = useRef(0)
+  const vibratedRef = useRef(false)
   const refreshingRef = useRef(false)
 
   useEffect(() => {
@@ -54,6 +55,8 @@ export function PullToRefresh() {
     const finishRefresh = () => {
       if (safetyTimer) { window.clearTimeout(safetyTimer); safetyTimer = null }
       if (settleTimer) { window.clearTimeout(settleTimer); settleTimer = null }
+      refreshingRef.current = false
+      vibratedRef.current = false
       setRefreshing(false)
       setPull(0)
       pullValueRef.current = 0
@@ -71,7 +74,7 @@ export function PullToRefresh() {
       const done = () => {
         if (doneCalled) return
         doneCalled = true
-        const remaining = Math.max(0, 480 - (Date.now() - startedAt))
+        const remaining = Math.max(0, 520 - (Date.now() - startedAt))
         settleTimer = window.setTimeout(finishRefresh, remaining)
       }
 
@@ -82,10 +85,9 @@ export function PullToRefresh() {
       const notCancelled = window.dispatchEvent(evt)
 
       if (notCancelled) {
-        // No in-app refresh handler intercepted (e.g. landing, auth, legal pages) -> full reload.
         settleTimer = window.setTimeout(() => {
           window.location.reload()
-        }, 180)
+        }, 200)
         return
       }
 
@@ -94,21 +96,22 @@ export function PullToRefresh() {
 
     const onTouchStart = (event) => {
       if (refreshingRef.current) return
-      if (event.touches.length !== 1) return
-      if (getWindowScrollY() > 2) return
+      if (!event.touches || event.touches.length !== 1) return
+      if (getWindowScrollY() > 4) return
       const target = event.target
       if (target instanceof Element && target.closest(EXCLUDED_SELECTOR)) return
       if (hasScrolledAncestor(target)) return
 
       trackingRef.current = true
       pullingRef.current = false
+      vibratedRef.current = false
       startYRef.current = event.touches[0].clientY
       startXRef.current = event.touches[0].clientX
     }
 
     const onTouchMove = (event) => {
       if (!trackingRef.current || refreshingRef.current) return
-      if (event.touches.length !== 1) {
+      if (!event.touches || event.touches.length !== 1) {
         trackingRef.current = false
         pullingRef.current = false
         setPull(0)
@@ -120,15 +123,15 @@ export function PullToRefresh() {
       const dx = event.touches[0].clientX - startXRef.current
 
       if (!pullingRef.current) {
-        if (dy < 0 || getWindowScrollY() > 2) {
+        if (dy < -4 || getWindowScrollY() > 4) {
           trackingRef.current = false
           return
         }
-        if (Math.abs(dx) > 10 && Math.abs(dx) >= dy) {
+        if (Math.abs(dx) > 8 && Math.abs(dx) >= dy) {
           trackingRef.current = false
           return
         }
-        if (dy > 10 && dy > Math.abs(dx) * 1.25) {
+        if (dy > 4 && dy > Math.abs(dx)) {
           pullingRef.current = true
         } else {
           return
@@ -143,9 +146,16 @@ export function PullToRefresh() {
       }
 
       if (event.cancelable) event.preventDefault()
-      const damped = Math.min(MAX_PULL, dy * 0.48)
+      const damped = Math.min(MAX_PULL, dy * 0.65)
       pullValueRef.current = damped
       setPull(damped)
+
+      if (damped >= PULL_THRESHOLD && !vibratedRef.current) {
+        vibratedRef.current = true
+        try { navigator.vibrate?.(12) } catch { /* ignore */ }
+      } else if (damped < PULL_THRESHOLD) {
+        vibratedRef.current = false
+      }
     }
 
     const onTouchEnd = () => {
@@ -158,6 +168,7 @@ export function PullToRefresh() {
       if (pullValueRef.current >= PULL_THRESHOLD) {
         triggerRefresh()
       } else {
+        vibratedRef.current = false
         pullValueRef.current = 0
         setPull(0)
       }
@@ -166,36 +177,39 @@ export function PullToRefresh() {
     const onTouchCancel = () => {
       trackingRef.current = false
       pullingRef.current = false
+      vibratedRef.current = false
       if (!refreshingRef.current) {
         pullValueRef.current = 0
         setPull(0)
       }
     }
 
-    window.addEventListener('touchstart', onTouchStart, { passive: true })
-    window.addEventListener('touchmove', onTouchMove, { passive: false })
-    window.addEventListener('touchend', onTouchEnd, { passive: true })
-    window.addEventListener('touchcancel', onTouchCancel, { passive: true })
+    // Use capture phase on document so child containers cannot swallow the pull gesture.
+    document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
+    document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
+    document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true })
+    document.addEventListener('touchcancel', onTouchCancel, { passive: true, capture: true })
 
     return () => {
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('touchend', onTouchEnd)
-      window.removeEventListener('touchcancel', onTouchCancel)
+      document.removeEventListener('touchstart', onTouchStart, true)
+      document.removeEventListener('touchmove', onTouchMove, true)
+      document.removeEventListener('touchend', onTouchEnd, true)
+      document.removeEventListener('touchcancel', onTouchCancel, true)
       if (safetyTimer) window.clearTimeout(safetyTimer)
       if (settleTimer) window.clearTimeout(settleTimer)
     }
   }, [])
 
-  const visible = refreshing || pull > 4
+  const visible = refreshing || pull > 3
   const ready = pull >= PULL_THRESHOLD
   const progress = Math.min(1, pull / PULL_THRESHOLD)
-  const translateY = refreshing ? 14 : Math.max(-56, pull - 48)
+  // Position clearly below the sticky header & status bar notch so the indicator is always visible.
+  const translateY = refreshing ? 60 : Math.max(-56, pull * 1.15 - 12)
 
   return (
     <div
       className={`ptr-indicator${visible ? ' is-visible' : ''}${ready ? ' is-ready' : ''}${refreshing ? ' is-refreshing' : ''}`}
-      style={{ transform: `translate3d(-50%, ${translateY}px, 0) scale(${refreshing ? 1 : 0.8 + progress * 0.2})` }}
+      style={{ transform: `translate3d(-50%, ${translateY}px, 0) scale(${refreshing ? 1 : 0.82 + progress * 0.18})` }}
       aria-hidden={!visible}
       aria-live="polite"
     >

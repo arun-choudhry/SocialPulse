@@ -421,6 +421,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
       event.preventDefault()
       setFollowVersion((v) => v + 1)
       Promise.resolve(loadData(false))
+        .then(() => onFlash('Refreshed.'))
         .catch(() => {})
         .finally(() => {
           event.detail?.done?.()
@@ -428,7 +429,7 @@ export function AppShell({ user, pathname, onNavigate, onFlash, theme, themeMode
     }
     window.addEventListener('socialpulse:ptr-refresh', onPullRefresh)
     return () => window.removeEventListener('socialpulse:ptr-refresh', onPullRefresh)
-  }, [loadData])
+  }, [loadData, onFlash])
 
   // Ask for notification permission automatically on first start (web/PWA & fallback on first tap).
   useEffect(() => {

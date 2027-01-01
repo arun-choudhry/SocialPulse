@@ -3071,12 +3071,12 @@ html, body {
 
 .ptr-indicator {
   position: fixed;
-  top: max(10px, env(safe-area-inset-top));
+  top: max(12px, calc(env(safe-area-inset-top) + 10px));
   left: 50%;
   z-index: 1600;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
 }
 
