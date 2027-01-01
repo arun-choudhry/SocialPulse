@@ -3065,10 +3065,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 
 /* Global swipe-down pull-to-refresh indicator */
-html, body {
-  overscroll-behavior-y: contain;
-}
-
 .ptr-indicator {
   position: fixed;
   top: max(12px, calc(env(safe-area-inset-top) + 10px));

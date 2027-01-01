@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
+import { isNativeAndroid } from '../lib/native'
 
-const PULL_THRESHOLD = 46
-const MAX_PULL = 88
+const PULL_THRESHOLD = 36
+const MAX_PULL = 84
 const EXCLUDED_SELECTOR = [
   'input',
   'textarea',
@@ -13,7 +14,6 @@ const EXCLUDED_SELECTOR = [
   '.image-editor-overlay',
   '.call-overlay',
   '.story-viewer-backdrop',
-  '.reels-feed',
   '[data-no-ptr="true"]',
 ].join(', ')
 
@@ -34,6 +34,7 @@ function getWindowScrollY() {
 }
 
 export function PullToRefresh() {
+  const nativeAndroid = isNativeAndroid()
   const [pull, setPull] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const startYRef = useRef(0)
@@ -49,6 +50,9 @@ export function PullToRefresh() {
   }, [refreshing])
 
   useEffect(() => {
+    // Native Android APK uses SwipeRefreshLayout in MainActivity.java directly.
+    if (nativeAndroid) return undefined
+
     let safetyTimer = null
     let settleTimer = null
 
@@ -74,7 +78,7 @@ export function PullToRefresh() {
       const done = () => {
         if (doneCalled) return
         doneCalled = true
-        const remaining = Math.max(0, 520 - (Date.now() - startedAt))
+        const remaining = Math.max(0, 500 - (Date.now() - startedAt))
         settleTimer = window.setTimeout(finishRefresh, remaining)
       }
 
@@ -87,7 +91,7 @@ export function PullToRefresh() {
       if (notCancelled) {
         settleTimer = window.setTimeout(() => {
           window.location.reload()
-        }, 200)
+        }, 180)
         return
       }
 
@@ -97,7 +101,7 @@ export function PullToRefresh() {
     const onTouchStart = (event) => {
       if (refreshingRef.current) return
       if (!event.touches || event.touches.length !== 1) return
-      if (getWindowScrollY() > 4) return
+      if (getWindowScrollY() > 6) return
       const target = event.target
       if (target instanceof Element && target.closest(EXCLUDED_SELECTOR)) return
       if (hasScrolledAncestor(target)) return
@@ -123,15 +127,16 @@ export function PullToRefresh() {
       const dx = event.touches[0].clientX - startXRef.current
 
       if (!pullingRef.current) {
-        if (dy < -4 || getWindowScrollY() > 4) {
+        if (dy < -4 || getWindowScrollY() > 6) {
           trackingRef.current = false
           return
         }
-        if (Math.abs(dx) > 8 && Math.abs(dx) >= dy) {
+        // Forgiving diagonal angle so natural thumb swipes never drop out.
+        if (Math.abs(dx) > 16 && Math.abs(dx) > dy * 1.3) {
           trackingRef.current = false
           return
         }
-        if (dy > 4 && dy > Math.abs(dx)) {
+        if (dy > 4 && dy > Math.abs(dx) * 0.75) {
           pullingRef.current = true
         } else {
           return
@@ -184,7 +189,6 @@ export function PullToRefresh() {
       }
     }
 
-    // Use capture phase on document so child containers cannot swallow the pull gesture.
     document.addEventListener('touchstart', onTouchStart, { passive: true, capture: true })
     document.addEventListener('touchmove', onTouchMove, { passive: false, capture: true })
     document.addEventListener('touchend', onTouchEnd, { passive: true, capture: true })
@@ -198,18 +202,19 @@ export function PullToRefresh() {
       if (safetyTimer) window.clearTimeout(safetyTimer)
       if (settleTimer) window.clearTimeout(settleTimer)
     }
-  }, [])
+  }, [nativeAndroid])
+
+  if (nativeAndroid) return null
 
   const visible = refreshing || pull > 3
   const ready = pull >= PULL_THRESHOLD
   const progress = Math.min(1, pull / PULL_THRESHOLD)
-  // Position clearly below the sticky header & status bar notch so the indicator is always visible.
-  const translateY = refreshing ? 60 : Math.max(-56, pull * 1.15 - 12)
+  const translateY = refreshing ? 62 : Math.max(-52, pull * 1.18 - 8)
 
   return (
     <div
       className={`ptr-indicator${visible ? ' is-visible' : ''}${ready ? ' is-ready' : ''}${refreshing ? ' is-refreshing' : ''}`}
-      style={{ transform: `translate3d(-50%, ${translateY}px, 0) scale(${refreshing ? 1 : 0.82 + progress * 0.18})` }}
+      style={{ transform: `translate3d(-50%, ${translateY}px, 0) scale(${refreshing ? 1 : 0.84 + progress * 0.16})` }}
       aria-hidden={!visible}
       aria-live="polite"
     >
