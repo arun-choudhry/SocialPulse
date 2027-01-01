@@ -11,7 +11,7 @@ import java.util.Arrays;
 public class WebConfig implements WebMvcConfigurer {
     private final String[] allowedOrigins;
 
-    public WebConfig(@Value("${socialpulse.allowed-origins:http://localhost:5173,https://mysocialpulse.web.app,https://socialpulse-hub.web.app}") String origins) {
+    public WebConfig(@Value("${socialpulse.allowed-origins:http://localhost:5173,https://localhost,capacitor://localhost,https://mysocialpulse.web.app,https://socialpulse-hub.web.app}") String origins) {
         this.allowedOrigins = Arrays.stream(origins.split(",")).map(String::trim).filter(value -> !value.isEmpty()).toArray(String[]::new);
     }
 

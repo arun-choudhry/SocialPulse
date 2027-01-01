@@ -90,8 +90,8 @@ export async function showDeviceNotification({
   const targetUrl = url || notificationTargetUrl(notification)
   const options = {
     body,
-    icon: '/favicon.svg',
-    badge: '/favicon.svg',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
     tag: tag || id || `sp-${Date.now()}`,
     renotify: true,
     requireInteraction,

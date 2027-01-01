@@ -5,6 +5,7 @@ import { useRouter } from './lib/router'
 import { Brand, ErrorBoundary, Toast } from './components/UI'
 import { AuthPage, LandingPage } from './pages/LandingAuth'
 import { AppShell } from './pages/AppShell'
+import { hideNativeSplashScreen, registerNativeBackButton, syncNativeStatusBar } from './lib/native'
 
 const AdminConsole = lazy(() => import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole })))
 const LegalPrivacy = lazy(() => import('./components/LegalPages').then((m) => ({ default: m.PrivacyPolicyPage })))
@@ -93,7 +94,22 @@ export default function App() {
     } catch { /* ignore */ }
     const metaTheme = document.querySelector('meta[name="theme-color"]')
     if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#000000' : '#6d4aff')
+    syncNativeStatusBar(theme)
   }, [theme, themeMode])
+
+  useEffect(() => {
+    if (!checking) hideNativeSplashScreen()
+  }, [checking])
+
+  useEffect(() => {
+    return registerNativeBackButton(() => {
+      if (pathname !== '/' && pathname !== '/feed') {
+        navigate(user ? '/feed' : '/', { replace: true })
+        return true
+      }
+      return false
+    })
+  }, [navigate, pathname, user])
 
   useEffect(() => {
     document.documentElement.dataset.accent = accentTheme

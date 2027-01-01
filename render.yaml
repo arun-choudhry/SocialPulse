@@ -19,7 +19,7 @@ services:
       - key: CLOUDINARY_API_SECRET
         sync: false
       - key: SOCIALPULSE_ALLOWED_ORIGINS
-        value: https://mysocialpulse.web.app,https://socialpulse-hub.web.app
+        value: https://mysocialpulse.web.app,https://socialpulse-hub.web.app,https://localhost,capacitor://localhost
       - key: SOCIALPULSE_PUBLIC_APP_URL
         value: https://mysocialpulse.web.app
       - key: SOCIALPULSE_ADMIN_EMAILS
